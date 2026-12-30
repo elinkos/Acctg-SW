@@ -1,0 +1,56 @@
+package com.example.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// Light palette - Warm Botanical Precision
+val LightBackground = Color(0xFFFAF9F6)
+val LightSurface = Color(0xFFFFFFFF)
+val LightSurfaceVariant = Color(0xFFF1EFEA)
+val LightPrimary = Color(0xFF1B5E4A)
+val LightOnPrimary = Color(0xFFFFFFFF)
+val LightPrimaryContainer = Color(0xFFD4EDE3)
+val LightOnPrimaryContainer = Color(0xFF0A3327)
+val LightSecondary = Color(0xFFC26D3A)
+val LightOnSecondary = Color(0xFFFFFFFF)
+val LightSecondaryContainer = Color(0xFFFAE6D7)
+val LightOnSecondaryContainer = Color(0xFF4A220A)
+val LightTertiary = Color(0xFF2B6CB0)
+val LightOnSurface = Color(0xFF1A1D1B)
+val LightOnSurfaceVariant = Color(0xFF5F6662)
+val LightOutline = Color(0xFFDCD9D0)
+
+// Dark palette - Deep Slate Pine
+val DarkBackground = Color(0xFF0F1714)
+val DarkSurface = Color(0xFF16211D)
+val DarkSurfaceVariant = Color(0xFF1F2E29)
+val DarkPrimary = Color(0xFF6EE7B7)
+val DarkOnPrimary = Color(0xFF063326)
+val DarkPrimaryContainer = Color(0xFF124737)
+val DarkOnPrimaryContainer = Color(0xFFD4EDE3)
+val DarkSecondary = Color(0xFFF4A261)
+val DarkOnSecondary = Color(0xFF3E1E08)
+val DarkSecondaryContainer = Color(0xFF4F2B12)
+val DarkOnSecondaryContainer = Color(0xFFFAE6D7)
+val DarkTertiary = Color(0xFF60A5FA)
+val DarkOnSurface = Color(0xFFF0F4F1)
+val DarkOnSurfaceVariant = Color(0xFFA0ADA7)
+val DarkOutline = Color(0xFF2E3F39)
+
+// Semantic Finance Tokens
+val ExpenseLight = Color(0xFFD9383A)
+val ExpenseContainerLight = Color(0xFFFCE8E8)
+val IncomeLight = Color(0xFF15803D)
+val IncomeContainerLight = Color(0xFFDCFCE7)
+val TransferLight = Color(0xFF2563EB)
+val TransferContainerLight = Color(0xFFDBEAFE)
+val WarningLight = Color(0xFFD97706)
+val WarningContainerLight = Color(0xFFFEF3C7)
+
+val ExpenseDark = Color(0xFFFF7B7B)
+val ExpenseContainerDark = Color(0xFF4C1D1D)
+val IncomeDark = Color(0xFF4ADE80)
+val IncomeContainerDark = Color(0xFF144229)
+val TransferDark = Color(0xFF60A5FA)
+val TransferContainerDark = Color(0xFF172E54)
+val WarningDark = Color(0xFFFBBF24)
+val WarningContainerDark = Color(0xFF452E0D)

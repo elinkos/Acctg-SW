@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_expense"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_input_add"
+        android:shortcutShortLabel="@string/shortcut_quick_expense"
+        android:shortcutLongLabel="@string/shortcut_quick_expense_long">
+        <intent
+            android:action="com.example.ACTION_QUICK_ENTRY"
+            android:targetPackage="com.aistudio.qingheledger.vnkptz"
+            android:targetClass="com.example.quick.QuickEntryActivity">
+            <extra android:name="tx_type" android:value="expense" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="quick_income"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_input_add"
+        android:shortcutShortLabel="@string/shortcut_quick_income"
+        android:shortcutLongLabel="@string/shortcut_quick_income_long">
+        <intent
+            android:action="com.example.ACTION_QUICK_ENTRY"
+            android:targetPackage="com.aistudio.qingheledger.vnkptz"
+            android:targetClass="com.example.quick.QuickEntryActivity">
+            <extra android:name="tx_type" android:value="income" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="quick_transfer"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_directions"
+        android:shortcutShortLabel="@string/shortcut_quick_transfer"
+        android:shortcutLongLabel="@string/shortcut_quick_transfer_long">
+        <intent
+            android:action="com.example.ACTION_QUICK_ENTRY"
+            android:targetPackage="com.aistudio.qingheledger.vnkptz"
+            android:targetClass="com.example.quick.QuickEntryActivity">
+            <extra android:name="tx_type" android:value="transfer" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="open_candidates"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_agenda"
+        android:shortcutShortLabel="@string/shortcut_candidates"
+        android:shortcutLongLabel="@string/shortcut_candidates_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.aistudio.qingheledger.vnkptz"
+            android:targetClass="com.example.MainActivity">
+            <extra android:name="extra_nav_destination" android:value="candidates" />
+        </intent>
+    </shortcut>
+</shortcuts>

@@ -1,0 +1,515 @@
+package com.example
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.core.DateTimeUtil
+import com.example.core.ImageStorageHelper
+import com.example.core.UuidV7
+import com.example.data.backup.BackupService
+import com.example.data.backup.ImportConflictMode
+import com.example.data.db.AccountEntity
+import com.example.data.db.AccountType
+import com.example.data.db.CandidateBillEntity
+import com.example.data.db.CandidateStatus
+import com.example.data.db.LedgerDatabase
+import com.example.data.db.MerchantRuleEntity
+import com.example.data.db.SavingsGoalEntity
+import com.example.data.db.TxSource
+import com.example.data.db.TxType
+import com.example.data.prefs.UserPreferences
+import com.example.data.repo.LedgerRepository
+import java.io.File
+import java.nio.charset.Charset
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class LedgerDatabaseRobolectricTest {
+    private lateinit var context: Context
+    private lateinit var db: LedgerDatabase
+    private lateinit var repo: LedgerRepository
+    private lateinit var backupService: BackupService
+
+    @Before
+    fun setup() {
+        context = ApplicationProvider.getApplicationContext()
+        db = LedgerDatabase.createInMemory(context)
+        repo = LedgerRepository(context, db, UserPreferences(context))
+        backupService = BackupService(db, repo)
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun `transfer and credit card repayment update balances without inflating expense stats`() = runTest {
+        repo.ensureInitialized()
+        val now = DateTimeUtil.nowUtcIso()
+        val debit = AccountEntity(
+            id = UuidV7.generate(),
+            name = "测试储蓄卡",
+            type = AccountType.DEBIT_CARD,
+            initialBalance = 100_000L, // 1000.00
+            createdAt = now,
+            updatedAt = now,
+        )
+        val credit = AccountEntity(
+            id = UuidV7.generate(),
+            name = "测试信用卡",
+            type = AccountType.CREDIT_CARD,
+            initialBalance = 0L,
+            createdAt = now,
+            updatedAt = now,
+        )
+        repo.upsertAccount(debit)
+        repo.upsertAccount(credit)
+
+        val expenseCat = repo.categoriesFlow.first().first { it.type == TxType.EXPENSE }
+
+        // Spend 200.00 on credit card
+        repo.saveTransaction(
+            type = TxType.EXPENSE,
+            amountCents = 20_000L,
+            accountId = credit.id,
+            toAccountId = null,
+            categoryId = expenseCat.id,
+            occurredAtUtc = now,
+            merchant = "超市",
+            note = null,
+        )
+
+        // Repay 150.00 from debit card to credit card (transfer)
+        repo.saveTransaction(
+            type = TxType.TRANSFER,
+            amountCents = 15_000L,
+            accountId = debit.id,
+            toAccountId = credit.id,
+            categoryId = null,
+            occurredAtUtc = now,
+            merchant = null,
+            note = "信用卡还款",
+        )
+
+        val balances = repo.accountsWithBalanceFlow.first().associateBy { it.account.id }
+        assertEquals(85_000L, balances[debit.id]?.currentBalance) // 1000 - 150 = 850
+        assertEquals(-5_000L, balances[credit.id]?.currentBalance) // 0 - 200 + 150 = -50
+
+        val allTxs = repo.allTransactionsFlow.first()
+        val totalExpense = allTxs.filter { it.type == TxType.EXPENSE }.sumOf { it.amount }
+        assertEquals(20_000L, totalExpense)
+    }
+
+    @Test
+    fun `candidate deduplication catches duplicate amount within 5 minutes`() = runTest {
+        repo.ensureInitialized()
+        val t0 = 1_750_000_000_000L
+        val iso0 = DateTimeUtil.formatUtcIso(t0)
+        val iso2Min = DateTimeUtil.formatUtcIso(t0 + 2 * 60_000L)
+        val iso8Min = DateTimeUtil.formatUtcIso(t0 + 8 * 60_000L)
+
+        val cand = CandidateBillEntity(
+            id = UuidV7.generate(t0),
+            rawText = "微信支付 38.50元",
+            source = TxSource.NOTIFICATION,
+            parsedAmount = 3850L,
+            parsedTime = iso0,
+            status = CandidateStatus.PENDING,
+            deviceId = "dev-1",
+            createdAt = iso0,
+            updatedAt = iso0,
+        )
+        repo.insertCandidate(cand)
+
+        assertNotNull(repo.findDuplicateCandidate(TxSource.NOTIFICATION, 3850L, iso2Min))
+        assertNull(repo.findDuplicateCandidate(TxSource.NOTIFICATION, 3850L, iso8Min))
+        assertNull(repo.findDuplicateCandidate(TxSource.NOTIFICATION, 4000L, iso2Min))
+    }
+
+    @Test
+    fun `json full backup and csv export import round-trip preserve data and soft deletes`() = runTest {
+        repo.ensureInitialized()
+        val accounts = repo.accountsWithBalanceFlow.first()
+        val cats = repo.categoriesFlow.first()
+        val accId = accounts.first().account.id
+        val catId = cats.first { it.type == TxType.EXPENSE }.id
+
+        val activeId = repo.saveTransaction(
+            type = TxType.EXPENSE,
+            amountCents = 4250L,
+            accountId = accId,
+            toAccountId = null,
+            categoryId = catId,
+            occurredAtUtc = DateTimeUtil.nowUtcIso(),
+            merchant = "瑞幸咖啡",
+            note = "拿铁",
+        )
+        val deletedId = repo.saveTransaction(
+            type = TxType.EXPENSE,
+            amountCents = 9900L,
+            accountId = accId,
+            toAccountId = null,
+            categoryId = catId,
+            occurredAtUtc = DateTimeUtil.nowUtcIso(),
+            merchant = "误记商家",
+            note = null,
+        )
+        repo.softDeleteTransaction(deletedId)
+
+        // Export JSON & CSV
+        val json = backupService.exportJson()
+        val csv = backupService.exportCsvWithBom()
+        assertTrue(csv.startsWith("\uFEFF"))
+        assertTrue(csv.contains("瑞幸咖啡"))
+
+        // Clear DB and restore JSON
+        repo.clearAllUserData()
+        val preview = backupService.parseJsonPreview(json).getOrThrow()
+        backupService.applyJsonImport(preview.envelope, ImportConflictMode.OVERWRITE)
+
+        val restoredActive = repo.allTransactionsFlow.first()
+        assertEquals(1, restoredActive.size)
+        assertEquals(activeId, restoredActive.first().id)
+        assertEquals(4250L, restoredActive.first().amount)
+
+        val allRaw = db.transactionDao().getAllIncludingDeleted()
+        val restoredDeleted = allRaw.find { it.id == deletedId }
+        assertNotNull(restoredDeleted?.deletedAt)
+
+        // CSV import over already restored data is deduplicated
+        val csvPreview = backupService.parseCsvPreview(csv)
+        assertEquals(1, csvPreview.validRows.size)
+        assertEquals(0, csvPreview.errors.size)
+        val dedupStats = backupService.applyCsvImportWithStats(csvPreview.validRows)
+        assertEquals(0, dedupStats.importedCount)
+        assertEquals(1, dedupStats.skippedDuplicateCount)
+        assertEquals(1, repo.allTransactionsFlow.first().size)
+
+        // CSV import into clean DB inserts the row cleanly
+        repo.clearAllUserData()
+        val imported = backupService.applyCsvImport(csvPreview.validRows)
+        assertEquals(1, imported)
+        assertEquals(1, repo.allTransactionsFlow.first().size)
+    }
+
+    @Test
+    fun `quick template 1-tap logging increments useCount and survives json v2 backup`() = runTest {
+        repo.ensureInitialized()
+        val templates = repo.quickTemplatesFlow.first()
+        assertTrue(templates.isNotEmpty())
+        val firstTpl = templates.first()
+
+        val txId = repo.logQuickTemplate(firstTpl)
+        val createdTx = repo.getTransactionById(txId)
+        assertNotNull(createdTx)
+        assertEquals(firstTpl.amount, createdTx?.amount)
+
+        val updatedTpl = repo.quickTemplatesFlow.first().first { it.id == firstTpl.id }
+        assertEquals(firstTpl.useCount + 1, updatedTpl.useCount)
+
+        val json = backupService.exportJson()
+        repo.clearAllUserData()
+        val preview = backupService.parseJsonPreview(json).getOrThrow()
+        assertEquals(3, preview.envelope.schema_version)
+        assertTrue(preview.envelope.quick_templates.isNotEmpty())
+        backupService.applyJsonImport(preview.envelope, ImportConflictMode.OVERWRITE)
+
+        val restoredTpl = repo.quickTemplatesFlow.first().first { it.id == firstTpl.id }
+        assertEquals(updatedTpl.useCount, restoredTpl.useCount)
+    }
+
+    @Test
+    fun `markReimbursed creates offsetting income transaction and clears reimbursable tag`() = runTest {
+        repo.ensureInitialized()
+        val acc = repo.accountsWithBalanceFlow.first().first().account
+        val expCat = repo.categoriesFlow.first().first { it.type == TxType.EXPENSE }
+        val reimbTag = repo.tagsFlow.first().first { it.name.contains("报销") }
+
+        val txId = repo.saveTransaction(
+            type = TxType.EXPENSE,
+            amountCents = 12_800L,
+            accountId = acc.id,
+            toAccountId = null,
+            categoryId = expCat.id,
+            occurredAtUtc = DateTimeUtil.nowUtcIso(),
+            merchant = "打车报销",
+            note = "出差交通",
+            tagIds = listOf(reimbTag.id),
+        )
+        assertTrue(repo.getTagIdsForTransaction(txId).contains(reimbTag.id))
+
+        val expenseTx = repo.getTransactionById(txId)!!
+        val incomeId = repo.markReimbursed(expenseTx, acc.id)
+        val incomeTx = repo.getTransactionById(incomeId)
+        assertNotNull(incomeTx)
+        assertEquals(TxType.INCOME, incomeTx?.type)
+        assertEquals(12_800L, incomeTx?.amount)
+        assertTrue(!repo.getTagIdsForTransaction(txId).contains(reimbTag.id))
+    }
+
+    @Test
+    fun `recordRefund credits account balance and offsets category budget without inflating income`() = runTest {
+        repo.ensureInitialized()
+        val now = DateTimeUtil.nowUtcIso()
+        val period = DateTimeUtil.currentCyclePeriod(1)
+        val acc = repo.accountsWithBalanceFlow.first().first().account
+        val initialBal = repo.accountsWithBalanceFlow.first().first { it.account.id == acc.id }.currentBalance
+        val expCat = repo.categoriesFlow.first().first { it.type == TxType.EXPENSE }
+
+        repo.upsertBudget(
+            period = period,
+            categoryId = expCat.id,
+            amountCents = 50_000L,
+        )
+
+        val origId = repo.saveTransaction(
+            type = TxType.EXPENSE,
+            amountCents = 20_000L,
+            accountId = acc.id,
+            toAccountId = null,
+            categoryId = expCat.id,
+            occurredAtUtc = now,
+            merchant = "电商购物",
+            note = "外套",
+        )
+        val origTx = repo.getTransactionById(origId)!!
+
+        // Partial refund 80.00 yuan
+        val refundId = repo.recordRefund(origTx, 8_000L, acc.id, "部分退货")
+        val refundTx = repo.getTransactionById(refundId)!!
+        assertEquals(TxType.REFUND, refundTx.type)
+        assertEquals(origId, refundTx.refundedTxId)
+        assertEquals(8_000L, repo.getAlreadyRefundedCents(origId))
+
+        // Balance: initial - 200 + 80 = initial - 120
+        val newBal = repo.accountsWithBalanceFlow.first().first { it.account.id == acc.id }.currentBalance
+        assertEquals(initialBal - 12_000L, newBal)
+
+        // Budget spent should be net 120.00, not 200.00
+        val budgetStatus = repo.observeBudgetsWithStatus(period, 1).first().first()
+        assertEquals(12_000L, budgetStatus.spent)
+
+        // Income remains 0
+        val totalIncome = repo.allTransactionsFlow.first().filter { it.type == TxType.INCOME }.sumOf { it.amount }
+        assertEquals(0L, totalIncome)
+    }
+
+    @Test
+    fun `alipay gb18030 csv filters closed rows and deduplicates re-imports`() = runTest {
+        repo.ensureInitialized()
+        val alipayCsv = """
+            ---------------------------------支付宝交易记录明细查询---------------------------------
+            交易时间,交易分类,交易对方,对方账号,商品说明,收/支,金额,收/付款方式,交易状态,交易订单号,商家订单号,备注
+            2026-03-15 12:30:00,餐饮美食,瑞幸咖啡,luckin@test.com,生椰拿铁,支出,¥19.90,余额宝,交易成功,ORD001,M001,午后咖啡
+            2026-03-15 12:35:00,日用百货,淘宝商户,tb@test.com,未付款订单,支出,99.00,余额宝,交易关闭,ORD002,M002,取消
+            ------------------------------------------------------------------------------------
+        """.trimIndent()
+        val gbBytes = alipayCsv.toByteArray(Charset.forName("GB18030"))
+        val decoded = BackupService.decodeCsvBytes(gbBytes)
+        val preview = backupService.parseCsvPreview(decoded)
+
+        assertEquals(1, preview.validRows.size)
+        assertTrue(preview.skippedCount >= 1)
+        assertEquals("瑞幸咖啡", preview.validRows.first().merchant)
+        assertEquals(1990L, preview.validRows.first().amountCents)
+
+        val firstImport = backupService.applyCsvImportWithStats(preview.validRows)
+        assertEquals(1, firstImport.importedCount)
+        assertEquals(0, firstImport.skippedDuplicateCount)
+
+        val secondImport = backupService.applyCsvImportWithStats(preview.validRows)
+        assertEquals(0, secondImport.importedCount)
+        assertEquals(1, secondImport.skippedDuplicateCount)
+    }
+
+    @Test
+    fun `savings goals batch operations and credit billing fields survive json v3 backup`() = runTest {
+        repo.ensureInitialized()
+        val now = DateTimeUtil.nowUtcIso()
+        val creditAcc = AccountEntity(
+            id = UuidV7.generate(),
+            name = "招行信用卡",
+            type = AccountType.CREDIT_CARD,
+            initialBalance = 0L,
+            billingDay = 5,
+            repaymentDay = 23,
+            createdAt = now,
+            updatedAt = now,
+        )
+        repo.upsertAccount(creditAcc)
+
+        val goal = SavingsGoalEntity(
+            id = UuidV7.generate(),
+            name = "备用金",
+            targetAmount = 100_000L,
+            savedAmount = 40_000L,
+            deadlineUtc = "2026-12-31",
+            color = "#1B5E4A",
+            createdAt = now,
+            updatedAt = now,
+        )
+        repo.upsertSavingsGoal(goal)
+        repo.contributeSavingsGoal(goal.id, 60_000L)
+
+        val updatedGoal = repo.savingsGoalsFlow.first().first { it.id == goal.id }
+        assertEquals(100_000L, updatedGoal.savedAmount)
+        assertTrue(updatedGoal.completed)
+
+        val cats = repo.categoriesFlow.first().filter { it.type == TxType.EXPENSE }
+        val cat1 = cats[0].id
+        val cat2 = cats[1].id
+        val tx1 = repo.saveTransaction(
+            type = TxType.EXPENSE,
+            amountCents = 1500L,
+            accountId = creditAcc.id,
+            toAccountId = null,
+            categoryId = cat1,
+            occurredAtUtc = now,
+            merchant = "商户A",
+            note = null,
+        )
+        val tx2 = repo.saveTransaction(
+            type = TxType.EXPENSE,
+            amountCents = 2500L,
+            accountId = creditAcc.id,
+            toAccountId = null,
+            categoryId = cat1,
+            occurredAtUtc = now,
+            merchant = "商户B",
+            note = null,
+        )
+
+        repo.batchUpdateCategory(listOf(tx1, tx2), cat2)
+        assertEquals(cat2, repo.getTransactionById(tx1)?.categoryId)
+        assertEquals(cat2, repo.getTransactionById(tx2)?.categoryId)
+
+        val json = backupService.exportJson()
+        repo.clearAllUserData()
+        val preview = backupService.parseJsonPreview(json).getOrThrow()
+        assertEquals(3, preview.envelope.schema_version)
+        backupService.applyJsonImport(preview.envelope, ImportConflictMode.OVERWRITE)
+
+        val restoredAcc = repo.accountsWithBalanceFlow.first().first { it.account.id == creditAcc.id }.account
+        assertEquals(5, restoredAcc.billingDay)
+        assertEquals(23, restoredAcc.repaymentDay)
+        val restoredGoal = repo.savingsGoalsFlow.first().first { it.id == goal.id }
+        assertEquals(100_000L, restoredGoal.savedAmount)
+        assertTrue(restoredGoal.completed)
+
+        repo.batchSoftDeleteTransactions(listOf(tx1, tx2))
+        assertEquals(0, repo.allTransactionsFlow.first().size)
+    }
+
+    @Test
+    fun `quickConfirmCandidateAuto uses merchant rule and updates candidate status`() = runTest {
+        repo.ensureInitialized()
+        val now = DateTimeUtil.nowUtcIso()
+        val acc = repo.accountsWithBalanceFlow.first().first().account
+        val expCat = repo.categoriesFlow.first().last { it.type == TxType.EXPENSE && it.parentId == null }
+
+        repo.upsertMerchantRule(
+            MerchantRuleEntity(
+                id = UuidV7.generate(),
+                merchantKey = "星巴克",
+                categoryId = expCat.id,
+                accountId = acc.id,
+                hitCount = 2,
+                createdAt = now,
+                updatedAt = now,
+            ),
+        )
+
+        val cand = CandidateBillEntity(
+            id = UuidV7.generate(),
+            rawText = "微信支付：星巴克付款36.00元",
+            source = TxSource.NOTIFICATION,
+            parsedAmount = 3600L,
+            parsedType = TxType.EXPENSE,
+            parsedMerchant = "星巴克",
+            parsedTime = now,
+            status = CandidateStatus.PENDING,
+            deviceId = "dev-1",
+            createdAt = now,
+            updatedAt = now,
+        )
+        repo.insertCandidate(cand)
+
+        val txId = repo.quickConfirmCandidateAuto(cand)
+        assertNotNull(txId)
+
+        val savedTx = repo.getTransactionById(txId!!)
+        assertNotNull(savedTx)
+        assertEquals(3600L, savedTx?.amount)
+        assertEquals(expCat.id, savedTx?.categoryId)
+        assertEquals(acc.id, savedTx?.accountId)
+
+        val updatedCand = repo.getCandidateById(cand.id)
+        assertEquals(CandidateStatus.CONFIRMED, updatedCand?.status)
+        assertEquals(txId, updatedCand?.transactionId)
+    }
+
+    @Test
+    fun `exportFilteredCsvWithBom exports only specified transaction ids`() = runTest {
+        repo.ensureInitialized()
+        val now = DateTimeUtil.nowUtcIso()
+        val accId = repo.accountsWithBalanceFlow.first().first().account.id
+        val catId = repo.categoriesFlow.first().first { it.type == TxType.EXPENSE }.id
+
+        val id1 = repo.saveTransaction(
+            type = TxType.EXPENSE,
+            amountCents = 1800L,
+            accountId = accId,
+            toAccountId = null,
+            categoryId = catId,
+            occurredAtUtc = now,
+            merchant = "瑞幸咖啡",
+            note = "包含",
+        )
+        repo.saveTransaction(
+            type = TxType.EXPENSE,
+            amountCents = 5200L,
+            accountId = accId,
+            toAccountId = null,
+            categoryId = catId,
+            occurredAtUtc = now,
+            merchant = "盒马鲜生",
+            note = "排除",
+        )
+
+        val filteredCsv = backupService.exportFilteredCsvWithBom(setOf(id1))
+        assertTrue(filteredCsv.startsWith("\uFEFF"))
+        assertTrue(filteredCsv.contains("瑞幸咖啡"))
+        assertTrue(!filteredCsv.contains("盒马鲜生"))
+    }
+
+    @Test
+    fun `cleanupOrphanedFiles deletes unreferenced attachments and temp files`() = runTest {
+        val attDir = File(context.filesDir, "attachments").apply { mkdirs() }
+        val camDir = File(context.cacheDir, "camera_tmp").apply { mkdirs() }
+        val activeFile = File(attDir, "keep_att.jpg").apply { writeText("keep") }
+        val orphanFile = File(attDir, "orphan_att.jpg").apply { writeText("orphan") }
+        val tempFile = File(camDir, "cam_tmp.jpg").apply { writeText("tmp") }
+
+        val statsBefore = ImageStorageHelper.calculateStorageStats(context)
+        assertTrue(statsBefore.attachmentFileCount >= 2)
+        assertTrue(statsBefore.tempCameraBytes > 0L)
+
+        val deletedCount = ImageStorageHelper.cleanupOrphanedFiles(context, setOf(activeFile.absolutePath))
+        assertTrue(deletedCount >= 2)
+        assertTrue(activeFile.exists())
+        assertTrue(!orphanFile.exists())
+        assertTrue(!tempFile.exists())
+    }
+}

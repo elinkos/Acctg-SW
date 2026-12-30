@@ -1,0 +1,6 @@
+{
+  "name": "青禾记账",
+  "description": "本地优先的个人记账与理财工具，支持3秒极速记账、支付通知/短信半自动候选入账、预算预警、周期账单及多端兼容JSON/CSV备份。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

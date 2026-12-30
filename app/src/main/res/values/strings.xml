@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">青禾记账</string>
+    <string name="notification_listener_label">青禾记账自动记账监听</string>
+    <string name="channel_budget_alerts">预算预警提醒</string>
+    <string name="channel_budget_alerts_desc" formatted="false">当月度总预算或分类预算达到80%或100%时发送本地提醒</string>
+    <string name="channel_recurring_bills">周期账单到期提醒</string>
+    <string name="channel_recurring_bills_desc">周期性账单即将到期时提醒确认入账</string>
+    <string name="channel_candidate_bills">候选账单捕获提示</string>
+    <string name="channel_candidate_bills_desc">检测到新的支付通知或短信账单时提醒</string>
+    <string name="quick_tile_label">青禾快记</string>
+    <string name="widget_description">在桌面直接查看本月支出并 1 秒唤起记账浮窗</string>
+    <string name="shortcut_quick_expense">极速记支出</string>
+    <string name="shortcut_quick_expense_long">立即弹出支出记账键盘</string>
+    <string name="shortcut_quick_income">极速记收入</string>
+    <string name="shortcut_quick_income_long">立即弹出收入记账键盘</string>
+    <string name="shortcut_quick_transfer">记一笔转账</string>
+    <string name="shortcut_quick_transfer_long">立即弹出账户转账浮窗</string>
+    <string name="shortcut_candidates">候选账单箱</string>
+    <string name="shortcut_candidates_long">查看待确认支付通知账单</string>
+</resources>
