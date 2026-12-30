@@ -33,7 +33,7 @@ class RecurringBillWorker(
                     context = applicationContext,
                     title = "周期账单待入账：${bill.name}",
                     body = "金额 ${MoneyUtil.formatCents(bill.amount, prefs.currencySymbol)} · 到期日 $dueDateStr，点击确认入账",
-                    notificationId = 4000 + (bill.id.hashCode() and 0xFFFF),
+                    notificationId = 20_000 + (bill.id.hashCode() and 0x0FFF),
                 )
             }
         }

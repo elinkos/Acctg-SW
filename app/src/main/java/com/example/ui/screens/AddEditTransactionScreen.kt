@@ -254,6 +254,8 @@ fun AddEditTransactionScreen(
                 val compressed = withContext(Dispatchers.IO) {
                     ImageStorageHelper.compressAndSaveUri(context, Uri.fromFile(file))
                 }
+                runCatching { file.delete() }
+                pendingCameraFile = null
                 if (compressed != null) {
                     val now = DateTimeUtil.nowUtcIso()
                     attachments = attachments + AttachmentEntity(

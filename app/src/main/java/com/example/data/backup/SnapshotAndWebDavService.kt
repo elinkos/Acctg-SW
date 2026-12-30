@@ -75,15 +75,35 @@ class SnapshotAndWebDavService(private val context: Context) {
     fun todayDateKey(): String =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
-    private fun normalizeWebDavTargetUrl(rawUrl: String): String {
+    internal fun normalizeWebDavTargetUrl(rawUrl: String): String {
         val trimmed = rawUrl.trim()
         require(trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-            "WebDAV 地址须以 http:// 或 https:// 开头"
+            "WebDAV 地址须以 https:// 或局域网 http:// 开头"
+        }
+        val parsed = URL(trimmed)
+        if (parsed.protocol.equals("http", ignoreCase = true) && !isLocalOrPrivateHost(parsed.host)) {
+            throw IllegalArgumentException("为防止账号密码明文泄露，公网 WebDAV 仅支持 https://（局域网/NAS 可用 http://）")
         }
         return if (trimmed.endsWith(".json", ignoreCase = true)) {
             trimmed
         } else {
             "${trimmed.trimEnd('/')}/qinghe_ledger_backup.json"
+        }
+    }
+
+    private fun isLocalOrPrivateHost(host: String): Boolean {
+        val h = host.lowercase(Locale.US).trim('[', ']')
+        if (h == "localhost" || h == "::1" || h.endsWith(".local")) return true
+        val parts = h.split('.')
+        if (parts.size != 4) return false
+        val octets = parts.map { it.toIntOrNull() ?: return false }
+        if (octets.any { it !in 0..255 }) return false
+        return when {
+            octets[0] == 127 -> true
+            octets[0] == 10 -> true
+            octets[0] == 192 && octets[1] == 168 -> true
+            octets[0] == 172 && octets[1] in 16..31 -> true
+            else -> false
         }
     }
 

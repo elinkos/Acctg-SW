@@ -39,7 +39,7 @@ class LedgerApplication : Application() {
                 val today = container.snapshotService.todayDateKey()
                 val snap = container.preferences.getSnapshot()
                 if (snap.lastAutoSnapshotDate != today) {
-                    val txCount = container.database.transactionDao().getAllIncludingDeleted().size
+                    val txCount = container.database.transactionDao().countAllIncludingDeleted()
                     if (txCount > 0) {
                         val json = container.backupService.exportJson()
                         container.snapshotService.writeLocalSnapshot(json, timestamped = false, maxToKeep = 7)

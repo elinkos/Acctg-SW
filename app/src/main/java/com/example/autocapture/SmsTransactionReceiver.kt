@@ -44,17 +44,8 @@ class SmsTransactionReceiver : BroadcastReceiver() {
                     outcome = outcome,
                 ) ?: return@launch
 
-                val parsedAmount = candidate.parsedAmount
-                if (parsedAmount != null) {
-                    val duplicate = container.repository.findDuplicateCandidate(
-                        source = TxSource.SMS,
-                        amountCents = parsedAmount,
-                        parsedTimeUtc = candidate.parsedTime,
-                    )
-                    if (duplicate != null) return@launch
-                }
-
-                container.repository.insertCandidate(candidate)
+                val inserted = container.repository.insertCandidateIfNotDuplicate(candidate)
+                if (!inserted) return@launch
                 if (outcome is ParseOutcome.Parsed) {
                     NotificationHelper.showCandidateCaptured(
                         context = context.applicationContext,

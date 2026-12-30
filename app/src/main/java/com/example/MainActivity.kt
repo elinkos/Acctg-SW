@@ -5,6 +5,8 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -103,6 +105,7 @@ object Routes {
 
 class MainActivity : FragmentActivity() {
     private lateinit var viewModel: LedgerViewModel
+    private var prefsLoadedState = mutableStateOf(false)
     private var isLockedState = mutableStateOf(false)
     private var lockErrorState = mutableStateOf<String?>(null)
     private var pendingDeepRoute = mutableStateOf<String?>(null)
@@ -129,6 +132,7 @@ class MainActivity : FragmentActivity() {
             if (prefs.launchToAddMode && !hasExplicitDest && pendingDeepRoute.value == null) {
                 pendingDeepRoute.value = Routes.ADD_EDIT_TX
             }
+            prefsLoadedState.value = true
         }
 
         handleIncomingIntent(intent)
@@ -136,7 +140,13 @@ class MainActivity : FragmentActivity() {
         setContent {
             val prefs by viewModel.prefsState.collectAsStateWithLifecycle()
             QingheLedgerTheme(darkThemeMode = prefs.darkThemeMode) {
-                if (isLockedState.value && prefs.appLockEnabled) {
+                if (!prefsLoadedState.value) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background),
+                    )
+                } else if (isLockedState.value) {
                     AppLockOverlay(
                         biometricEnabled = prefs.biometricEnabled,
                         errorMessage = lockErrorState.value,
@@ -273,6 +283,7 @@ fun LedgerAppShell(
     val quickTemplates by viewModel.quickTemplates.collectAsStateWithLifecycle()
     val savingsGoals by viewModel.savingsGoals.collectAsStateWithLifecycle()
     val merchantRules by viewModel.merchantRules.collectAsStateWithLifecycle()
+    val parsingRuleSet by viewModel.parsingRuleSet.collectAsStateWithLifecycle()
 
     val accounts = remember(accountsWithBalance) { accountsWithBalance.map { it.account } }
     val accountsMap = remember(accounts) { accounts.associateBy { it.id } }
@@ -365,6 +376,7 @@ fun LedgerAppShell(
                     quickTemplates = quickTemplates,
                     savingsGoals = savingsGoals,
                     merchantRules = merchantRules,
+                    parsingRuleSet = parsingRuleSet,
                     onSuppressNextLock = onSuppressNextLock,
                     onShowUndoSaved = { savedId ->
                         scope.launch {
@@ -538,6 +550,7 @@ private fun LedgerNavHost(
     quickTemplates: List<com.example.data.db.QuickTemplateEntity>,
     savingsGoals: List<com.example.data.db.SavingsGoalEntity>,
     merchantRules: List<com.example.data.db.MerchantRuleEntity>,
+    parsingRuleSet: com.example.autocapture.ParsingRuleSet,
     onSuppressNextLock: () -> Unit,
     onShowUndoSaved: (String) -> Unit,
     onShowUndoDeleted: () -> Unit,
@@ -809,7 +822,7 @@ private fun LedgerNavHost(
             AutoCaptureSettingsScreen(
                 notificationCaptureEnabled = prefs.notificationCaptureEnabled,
                 smsCaptureEnabled = prefs.smsCaptureEnabled,
-                ruleSet = viewModel.getParsingRuleSet(),
+                ruleSet = parsingRuleSet,
                 currencySymbol = prefs.currencySymbol,
                 onToggleNotificationCapture = viewModel::setNotificationCaptureEnabled,
                 onToggleSmsCapture = viewModel::setSmsCaptureEnabled,
@@ -866,7 +879,7 @@ private fun LedgerNavHost(
                 merchantRules = merchantRules,
                 categories = categories,
                 accounts = accounts,
-                parsingRuleSet = viewModel.getParsingRuleSet(),
+                parsingRuleSet = parsingRuleSet,
                 onSaveMerchantRule = viewModel::saveMerchantRule,
                 onDeleteMerchantRule = viewModel::deleteMerchantRule,
                 onToggleParsingRule = viewModel::toggleParsingRule,

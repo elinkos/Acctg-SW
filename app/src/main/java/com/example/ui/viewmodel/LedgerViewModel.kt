@@ -40,12 +40,15 @@ import com.example.data.repo.BudgetStatus
 import com.example.data.repo.CategoryDeleteResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -53,6 +56,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class TransactionFilterState(
     val query: String = "",
@@ -79,7 +83,7 @@ data class HomeSummaryUi(
     val recentTransactions: List<TransactionEntity>,
 )
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class LedgerViewModel(
     private val container: AppContainer,
 ) : ViewModel() {
@@ -88,9 +92,18 @@ class LedgerViewModel(
     private val backupService = container.backupService
     private val snapshotService = container.snapshotService
     val preferences = container.preferences
+    private val bulkConfirmRunning = AtomicBoolean(false)
+    private var filterMonthManuallySet = false
 
     val prefsState: StateFlow<UserPrefsSnapshot> = preferences.prefsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPrefsSnapshot())
+
+    val parsingRuleSet: StateFlow<ParsingRuleSet> = prefsState
+        .map { it.parsingRulesJson }
+        .distinctUntilChanged()
+        .map { DefaultParsingRules.fromJson(it) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DefaultParsingRules.defaultRuleSet)
 
     val accountsWithBalance: StateFlow<List<AccountWithBalance>> = repository.accountsWithBalanceFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -236,10 +249,30 @@ class LedgerViewModel(
     private val _filterState = MutableStateFlow(TransactionFilterState())
     val filterState: StateFlow<TransactionFilterState> = _filterState.asStateFlow()
 
+    init {
+        viewModelScope.launch {
+            val initialPrefs = preferences.prefsFlow.first()
+            if (!filterMonthManuallySet && initialPrefs.billingCycleStartDay != 1) {
+                val cycle = DateTimeUtil.currentCyclePeriod(initialPrefs.billingCycleStartDay)
+                _filterState.update { it.copy(monthPeriod = cycle) }
+            }
+        }
+    }
+
+    private val nonQueryFilter = _filterState
+        .map { it.copy(query = "") }
+        .distinctUntilChanged()
+
+    private val debouncedQuery = _filterState
+        .map { it.query }
+        .distinctUntilChanged()
+        .debounce { q -> if (q.isEmpty()) 0L else 150L }
+
     val filteredTransactions: StateFlow<List<TransactionEntity>> = combine(
         allTransactions,
         transactionTags,
-        _filterState,
+        nonQueryFilter,
+        debouncedQuery,
         categories,
         accountsWithBalance,
         prefsState,
@@ -249,11 +282,12 @@ class LedgerViewModel(
         @Suppress("UNCHECKED_CAST")
         val txTags = values[1] as List<TransactionTagEntity>
         val filter = values[2] as TransactionFilterState
+        val activeQuery = values[3] as String
         @Suppress("UNCHECKED_CAST")
-        val cats = values[3] as List<CategoryEntity>
+        val cats = values[4] as List<CategoryEntity>
         @Suppress("UNCHECKED_CAST")
-        val accs = values[4] as List<AccountWithBalance>
-        val prefs = values[5] as UserPrefsSnapshot
+        val accs = values[5] as List<AccountWithBalance>
+        val prefs = values[6] as UserPrefsSnapshot
 
         val catNames = cats.associate { it.id to it.name }
         val accNames = accs.associate { it.account.id to it.account.name }
@@ -265,7 +299,7 @@ class LedgerViewModel(
         val monthBounds = filter.monthPeriod?.let {
             DateTimeUtil.cycleRangeUtcIso(it, prefs.billingCycleStartDay)
         }
-        val q = filter.query.trim().lowercase()
+        val q = activeQuery.trim().lowercase()
 
         val filtered = txs.filter { tx ->
             if (monthBounds != null && (tx.occurredAt < monthBounds.first || tx.occurredAt > monthBounds.second)) {
@@ -309,7 +343,11 @@ class LedgerViewModel(
     }
 
     fun updateFilter(transform: (TransactionFilterState) -> TransactionFilterState) {
+        val before = _filterState.value.monthPeriod
         _filterState.update(transform)
+        if (_filterState.value.monthPeriod != before) {
+            filterMonthManuallySet = true
+        }
     }
 
     fun resetFilters() {
@@ -636,7 +674,7 @@ class LedgerViewModel(
 
         val amount = candidate.parsedAmount
         if (amount != null) {
-            val dup = repository.findDuplicateCandidate(source, amount, candidate.parsedTime)
+            val dup = repository.findDuplicateCandidate(source, amount, candidate.parsedTime, candidate.parsedMerchant)
             if (dup != null) return dup
         }
         repository.insertCandidate(candidate)
@@ -680,20 +718,24 @@ class LedgerViewModel(
     }
 
     fun quickConfirmAllPendingCandidates(onDone: (Int) -> Unit = {}) {
+        if (!bulkConfirmRunning.compareAndSet(false, true)) return
         viewModelScope.launch {
-            val pending = candidates.value.filter { it.status == CandidateStatus.PENDING && (it.parsedAmount ?: 0L) > 0L }
-            var count = 0
-            pending.forEach { cand ->
-                if (repository.quickConfirmCandidateAuto(cand) != null) {
-                    count++
+            try {
+                val pending = candidates.value.filter { it.status == CandidateStatus.PENDING && (it.parsedAmount ?: 0L) > 0L }
+                var count = 0
+                pending.forEach { cand ->
+                    if (repository.quickConfirmCandidateAuto(cand) != null) {
+                        count++
+                    }
                 }
+                onDone(count)
+            } finally {
+                bulkConfirmRunning.set(false)
             }
-            onDone(count)
         }
     }
 
-    fun getParsingRuleSet(): ParsingRuleSet =
-        DefaultParsingRules.fromJson(prefsState.value.parsingRulesJson)
+    fun getParsingRuleSet(): ParsingRuleSet = parsingRuleSet.value
 
     fun toggleParsingRule(ruleId: String, enabled: Boolean) {
         viewModelScope.launch {
