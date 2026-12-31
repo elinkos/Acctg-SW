@@ -1,9 +1,13 @@
 package com.example
 
 import android.content.Context
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.DateTimeUtil
 import com.example.core.ImageStorageHelper
+import com.example.core.SecretBox
 import com.example.core.UuidV7
 import com.example.data.backup.BackupService
 import com.example.data.backup.ImportConflictMode
@@ -676,5 +680,108 @@ class LedgerDatabaseRobolectricTest {
             svc.normalizeWebDavTargetUrl("http://example.com/dav/")
         }.isFailure
         assertTrue(publicHttpFailed)
+    }
+
+    @Test
+    fun `room migrations 1 to 2 and 2 to 3 preserve v1 rows and add new schema`() {
+        val dbName = "migration_test_${System.currentTimeMillis()}.db"
+        val factory = FrameworkSQLiteOpenHelperFactory()
+        val config = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbName)
+            .callback(object : SupportSQLiteOpenHelper.Callback(1) {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        """
+                        CREATE TABLE IF NOT EXISTS `accounts` (
+                            `id` TEXT NOT NULL,
+                            `name` TEXT NOT NULL,
+                            `type` TEXT NOT NULL,
+                            `initial_balance` INTEGER NOT NULL,
+                            `currency` TEXT NOT NULL,
+                            `include_in_assets` INTEGER NOT NULL,
+                            `archived` INTEGER NOT NULL,
+                            `sort_order` INTEGER NOT NULL,
+                            `created_at` TEXT NOT NULL,
+                            `updated_at` TEXT NOT NULL,
+                            `deleted_at` TEXT,
+                            PRIMARY KEY(`id`)
+                        )
+                        """.trimIndent(),
+                    )
+                    db.execSQL(
+                        """
+                        CREATE TABLE IF NOT EXISTS `transactions` (
+                            `id` TEXT NOT NULL,
+                            `type` TEXT NOT NULL,
+                            `amount` INTEGER NOT NULL,
+                            `account_id` TEXT NOT NULL,
+                            `to_account_id` TEXT,
+                            `category_id` TEXT,
+                            `occurred_at` TEXT NOT NULL,
+                            `merchant` TEXT,
+                            `note` TEXT,
+                            `source` TEXT NOT NULL,
+                            `candidate_id` TEXT,
+                            `created_at` TEXT NOT NULL,
+                            `updated_at` TEXT NOT NULL,
+                            `deleted_at` TEXT,
+                            PRIMARY KEY(`id`)
+                        )
+                        """.trimIndent(),
+                    )
+                }
+
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            })
+            .build()
+
+        val helper = factory.create(config)
+        try {
+            val sdb = helper.writableDatabase
+            sdb.execSQL(
+                "INSERT INTO accounts VALUES ('acc-1', '微信钱包', 'ewallet', 50000, 'CNY', 1, 0, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL)",
+            )
+            sdb.execSQL(
+                "INSERT INTO transactions VALUES ('tx-1', 'expense', 1200, 'acc-1', NULL, NULL, '2026-01-02T00:00:00.000Z', '咖啡店', '美式', 'manual', NULL, '2026-01-02T00:00:00.000Z', '2026-01-02T00:00:00.000Z', NULL)",
+            )
+
+            LedgerDatabase.MIGRATION_1_2.migrate(sdb)
+            LedgerDatabase.MIGRATION_2_3.migrate(sdb)
+
+            // Verify new tables exist and are queryable
+            sdb.query("SELECT COUNT(*) FROM quick_templates").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(0, c.getInt(0))
+            }
+            sdb.query("SELECT COUNT(*) FROM savings_goals").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(0, c.getInt(0))
+            }
+
+            // Verify v1 rows survived and new columns exist with NULL defaults
+            sdb.query("SELECT name, billing_day, repayment_day FROM accounts WHERE id = 'acc-1'").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals("微信钱包", c.getString(0))
+                assertTrue(c.isNull(1))
+                assertTrue(c.isNull(2))
+            }
+            sdb.query("SELECT amount, refunded_tx_id FROM transactions WHERE id = 'tx-1'").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(1200L, c.getLong(0))
+                assertTrue(c.isNull(1))
+            }
+        } finally {
+            helper.close()
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
+    fun `secret box handles empty legacy plaintext and graceful fallback`() {
+        assertEquals("", SecretBox.encrypt(""))
+        assertEquals("", SecretBox.decrypt(""))
+        assertEquals("legacy_plain", SecretBox.decrypt("legacy_plain"))
+        val encryptedOrFallback = SecretBox.encrypt("my-webdav-pass")
+        assertEquals("my-webdav-pass", SecretBox.decrypt(encryptedOrFallback))
     }
 }

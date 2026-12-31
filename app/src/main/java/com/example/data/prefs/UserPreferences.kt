@@ -1,6 +1,7 @@
 package com.example.data.prefs
 
 import android.content.Context
+import com.example.core.SecretBox
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -81,7 +82,7 @@ class UserPreferences(private val context: Context) {
             billingCycleStartDay = (prefs[Keys.BILLING_CYCLE_START_DAY] ?: 1).coerceIn(1, 28),
             webdavUrl = prefs[Keys.WEBDAV_URL] ?: "",
             webdavUsername = prefs[Keys.WEBDAV_USERNAME] ?: "",
-            webdavPassword = prefs[Keys.WEBDAV_PASSWORD] ?: "",
+            webdavPassword = SecretBox.decrypt(prefs[Keys.WEBDAV_PASSWORD] ?: ""),
             lastAutoSnapshotDate = prefs[Keys.LAST_AUTO_SNAPSHOT_DATE] ?: "",
             hideAmounts = prefs[Keys.HIDE_AMOUNTS] ?: false,
         )
@@ -159,7 +160,7 @@ class UserPreferences(private val context: Context) {
         context.dataStore.edit {
             it[Keys.WEBDAV_URL] = url.trim()
             it[Keys.WEBDAV_USERNAME] = username.trim()
-            it[Keys.WEBDAV_PASSWORD] = password
+            it[Keys.WEBDAV_PASSWORD] = SecretBox.encrypt(password)
         }
     }
 
