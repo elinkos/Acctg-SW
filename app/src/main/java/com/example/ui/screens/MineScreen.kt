@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Rule
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
@@ -26,7 +27,6 @@ import androidx.compose.material.icons.rounded.ImportExport
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PieChart
-import androidx.compose.material.icons.rounded.Rule
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.HorizontalDivider
@@ -185,7 +185,7 @@ fun MineScreen(
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
                 MenuItemRow(
-                    icon = Icons.Rounded.Rule,
+                    icon = Icons.AutoMirrored.Rounded.Rule,
                     title = "商户记忆与解析规则",
                     subtitle = "管理商户自动分类账户规则与自定义正则",
                     testTag = "menu_rules",

@@ -13,15 +13,15 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PieChart
-import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PieChart
-import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -437,7 +437,7 @@ private fun BottomNavBar(
             onClick = { onSelect(Routes.TRANSACTIONS) },
             icon = {
                 Icon(
-                    if (currentRoute == Routes.TRANSACTIONS) Icons.Rounded.ReceiptLong else Icons.Outlined.ReceiptLong,
+                    if (currentRoute == Routes.TRANSACTIONS) Icons.AutoMirrored.Rounded.ReceiptLong else Icons.AutoMirrored.Outlined.ReceiptLong,
                     contentDescription = "明细",
                 )
             },
@@ -495,7 +495,7 @@ private fun SideNavRail(
         NavigationRailItem(
             selected = currentRoute == Routes.TRANSACTIONS,
             onClick = { onSelect(Routes.TRANSACTIONS) },
-            icon = { Icon(Icons.Rounded.ReceiptLong, contentDescription = "明细") },
+            icon = { Icon(Icons.AutoMirrored.Rounded.ReceiptLong, contentDescription = "明细") },
             label = { Text("明细") },
         )
         NavigationRailItem(

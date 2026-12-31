@@ -34,7 +34,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -114,7 +114,7 @@ fun CandidateBoxScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            TabRow(selectedTabIndex = tabIndex) {
+            PrimaryTabRow(selectedTabIndex = tabIndex) {
                 Tab(selected = tabIndex == 0, onClick = { tabIndex = 0 }, text = { Text("待确认 (${pendingList.size})") })
                 Tab(selected = tabIndex == 1, onClick = { tabIndex = 1 }, text = { Text("解析失败 (${failedList.size})") })
                 Tab(selected = tabIndex == 2, onClick = { tabIndex = 2 }, text = { Text("抓取日志 (${candidates.size})") })

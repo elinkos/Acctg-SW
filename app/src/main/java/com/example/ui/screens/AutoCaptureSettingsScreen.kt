@@ -43,8 +43,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -88,10 +88,8 @@ fun AutoCaptureSettingsScreen(
     }
 
     val smsPermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions(),
-    ) { results ->
-        val granted = results[Manifest.permission.RECEIVE_SMS] == true &&
-            results[Manifest.permission.READ_SMS] == true
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
         if (granted) {
             onToggleSmsCapture(true)
         } else {
@@ -195,17 +193,11 @@ fun AutoCaptureSettingsScreen(
                                         context,
                                         Manifest.permission.RECEIVE_SMS,
                                     ) == PackageManager.PERMISSION_GRANTED
-                                    val hasRead = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.READ_SMS,
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (hasReceive && hasRead) {
+                                    if (hasReceive) {
                                         onToggleSmsCapture(true)
                                     } else {
                                         onSuppressNextLock()
-                                        smsPermLauncher.launch(
-                                            arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS),
-                                        )
+                                        smsPermLauncher.launch(Manifest.permission.RECEIVE_SMS)
                                     }
                                 }
                             },

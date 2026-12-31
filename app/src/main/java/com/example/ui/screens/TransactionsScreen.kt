@@ -24,19 +24,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.IosShare
-import androidx.compose.material.icons.rounded.Label
 import androidx.compose.material.icons.rounded.Receipt
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Search
@@ -548,6 +548,7 @@ fun TransactionsScreen(
                                 }
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
                                 dayTxs.forEachIndexed { idx, tx ->
+                                    androidx.compose.runtime.key(tx.id) {
                                     if (selectionMode) {
                                         TransactionItemRow(
                                             tx = tx,
@@ -646,6 +647,7 @@ fun TransactionsScreen(
                                             color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
                                         )
                                     }
+                                    }
                                 }
                             }
                         }
@@ -690,7 +692,7 @@ fun TransactionsScreen(
                             onClick = { showBatchCategoryDialog = true },
                             modifier = Modifier.testTag("batch_category_btn"),
                         ) {
-                            Icon(Icons.Rounded.DriveFileMove, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(2.dp))
                             Text("改分类")
                         }
@@ -700,7 +702,7 @@ fun TransactionsScreen(
                                 onClick = { showBatchTagDialog = true },
                                 modifier = Modifier.testTag("batch_tag_btn"),
                             ) {
-                                Icon(Icons.Rounded.Label, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.AutoMirrored.Rounded.Label, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(2.dp))
                                 Text("打标签")
                             }
