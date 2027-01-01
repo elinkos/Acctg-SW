@@ -106,9 +106,10 @@ object DateTimeUtil {
     fun formatDayHeader(dayKey: String): String {
         val dayFmt = localDayTl.get()!!
         val date = runCatching { dayFmt.parse(dayKey) }.getOrNull() ?: return dayKey
-        val nowMs = System.currentTimeMillis()
-        val today = dayFmt.format(Date(nowMs))
-        val yesterday = dayFmt.format(Date(nowMs - 24L * 3600L * 1000L))
+        val cal = Calendar.getInstance()
+        val today = dayFmt.format(cal.time)
+        cal.add(Calendar.DAY_OF_YEAR, -1)
+        val yesterday = dayFmt.format(cal.time)
         return when (dayKey) {
             today -> "今天 · ${monthDayCnTl.get()!!.format(date)}"
             yesterday -> "昨天 · ${monthDayCnTl.get()!!.format(date)}"

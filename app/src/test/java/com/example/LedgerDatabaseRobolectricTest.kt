@@ -1,19 +1,26 @@
 package com.example
 
 import android.content.Context
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.DateTimeUtil
 import com.example.core.ImageStorageHelper
+import com.example.core.SecretBox
 import com.example.core.UuidV7
 import com.example.data.backup.BackupService
 import com.example.data.backup.ImportConflictMode
+import com.example.data.backup.SnapshotAndWebDavService
 import com.example.data.db.AccountEntity
 import com.example.data.db.AccountType
+import com.example.data.db.AttachmentEntity
 import com.example.data.db.CandidateBillEntity
 import com.example.data.db.CandidateStatus
 import com.example.data.db.LedgerDatabase
 import com.example.data.db.MerchantRuleEntity
 import com.example.data.db.SavingsGoalEntity
+import com.example.data.db.SyncOpEntity
 import com.example.data.db.TxSource
 import com.example.data.db.TxType
 import com.example.data.prefs.UserPreferences
@@ -511,5 +518,270 @@ class LedgerDatabaseRobolectricTest {
         assertTrue(activeFile.exists())
         assertTrue(!orphanFile.exists())
         assertTrue(!tempFile.exists())
+    }
+
+    @Test
+    fun `restoreTransaction restores tags and attachments deleted together without resurrecting removed tags`() = runTest {
+        repo.ensureInitialized()
+        val now = DateTimeUtil.nowUtcIso()
+        val accId = repo.accountsWithBalanceFlow.first().first().account.id
+        val catId = repo.categoriesFlow.first().first { it.type == TxType.EXPENSE }.id
+        val tags = repo.tagsFlow.first()
+        val keepTag = tags[0].id
+        val removedTag = tags[1].id
+
+        val att = AttachmentEntity(
+            id = UuidV7.generate(),
+            transactionId = "",
+            localPath = "/tmp/receipt.jpg",
+            mime = "image/jpeg",
+            size = 1024L,
+            createdAt = now,
+            updatedAt = now,
+        )
+
+        val txId = repo.saveTransaction(
+            type = TxType.EXPENSE,
+            amountCents = 3500L,
+            accountId = accId,
+            toAccountId = null,
+            categoryId = catId,
+            occurredAtUtc = now,
+            merchant = "面馆",
+            note = "午餐",
+            tagIds = listOf(keepTag, removedTag),
+            attachments = listOf(att),
+        )
+
+        // Remove removedTag in an earlier edit (different wall-clock timestamp)
+        Thread.sleep(10)
+        repo.saveTransaction(
+            existingId = txId,
+            type = TxType.EXPENSE,
+            amountCents = 3500L,
+            accountId = accId,
+            toAccountId = null,
+            categoryId = catId,
+            occurredAtUtc = now,
+            merchant = "面馆",
+            note = "午餐",
+            tagIds = listOf(keepTag),
+            attachments = listOf(att),
+        )
+
+        Thread.sleep(10)
+        repo.softDeleteTransaction(txId)
+        assertTrue(repo.getTagIdsForTransaction(txId).isEmpty())
+        assertTrue(repo.getAttachmentsForTransaction(txId).isEmpty())
+
+        repo.restoreTransaction(txId)
+        assertNotNull(repo.getTransactionById(txId)?.let { if (it.deletedAt == null) it else null })
+        val restoredTags = repo.getTagIdsForTransaction(txId)
+        assertEquals(listOf(keepTag), restoredTags)
+        assertEquals(1, repo.getAttachmentsForTransaction(txId).size)
+        assertEquals(1, db.transactionDao().countAllIncludingDeleted())
+    }
+
+    @Test
+    fun `csv handles quoted multiline fields formula escaping and merchant aware dedup`() = runTest {
+        repo.ensureInitialized()
+        val now = DateTimeUtil.nowUtcIso()
+        val accId = repo.accountsWithBalanceFlow.first().first().account.id
+        val catId = repo.categoriesFlow.first().first { it.type == TxType.EXPENSE }.id
+
+        // Formula prefix neutralization on export
+        repo.saveTransaction(
+            type = TxType.EXPENSE,
+            amountCents = 1000L,
+            accountId = accId,
+            toAccountId = null,
+            categoryId = catId,
+            occurredAtUtc = now,
+            merchant = "=SUM(A1:A2)",
+            note = "line1\nline2",
+        )
+        val csv = backupService.exportCsvWithBom()
+        assertTrue(csv.contains("'=SUM(A1:A2)"))
+        assertTrue(csv.contains("\"line1\nline2\""))
+
+        // Multiline quoted CSV parse
+        val parsed = backupService.parseCsvPreview(csv)
+        assertEquals(1, parsed.validRows.size)
+        assertEquals("line1\nline2", parsed.validRows.first().note)
+
+        // Same amount & same minute, different merchants -> both imported
+        val twoMerchantsCsv = """
+            ID,类型,金额(元),账户,转入账户,分类,时间(本地),时间(UTC),商家,标签,备注,来源
+            id1,支出,18.00,微信钱包,,餐饮,2026-03-10 09:00,2026-03-10T01:00:00.000Z,瑞幸咖啡,,早咖啡,手动记账
+            id2,支出,18.00,微信钱包,,餐饮,2026-03-10 09:00,2026-03-10T01:00:20.000Z,星巴克,,午咖啡,手动记账
+        """.trimIndent()
+        val twoPreview = backupService.parseCsvPreview(twoMerchantsCsv)
+        assertEquals(2, twoPreview.validRows.size)
+        val stats = backupService.applyCsvImportWithStats(twoPreview.validRows)
+        assertEquals(2, stats.importedCount)
+        assertEquals(0, stats.skippedDuplicateCount)
+    }
+
+    @Test
+    fun `json merge preserves existing and adds missing sync_ops`() = runTest {
+        repo.ensureInitialized()
+        val now = DateTimeUtil.nowUtcIso()
+        val existingOp = SyncOpEntity("op-1", "transactions", "tx-1", "upsert", "{}", 1L, "dev-1", now)
+        val incomingOp = SyncOpEntity("op-2", "transactions", "tx-2", "upsert", "{}", 2L, "dev-2", now)
+        db.appMetaDao().upsertSyncOps(listOf(existingOp))
+
+        val baseJson = backupService.exportJson()
+        val preview = backupService.parseJsonPreview(baseJson).getOrThrow()
+        val envelopeWithNewOp = preview.envelope.copy(sync_ops = listOf(existingOp, incomingOp))
+
+        backupService.applyJsonImport(envelopeWithNewOp, ImportConflictMode.MERGE)
+        val allOps = db.appMetaDao().getAllSyncOps()
+        assertEquals(listOf("op-1", "op-2"), allOps.map { it.opId })
+    }
+
+    @Test
+    fun `candidate dedup distinguishes different merchants in same window`() = runTest {
+        repo.ensureInitialized()
+        val t0 = 1_750_000_000_000L
+        val iso0 = DateTimeUtil.formatUtcIso(t0)
+        val iso1Min = DateTimeUtil.formatUtcIso(t0 + 60_000L)
+
+        repo.insertCandidate(
+            CandidateBillEntity(
+                id = UuidV7.generate(t0),
+                rawText = "微信支付 瑞幸咖啡 18.00元",
+                source = TxSource.NOTIFICATION,
+                parsedAmount = 1800L,
+                parsedMerchant = "瑞幸咖啡",
+                parsedTime = iso0,
+                status = CandidateStatus.PENDING,
+                deviceId = "dev-1",
+                createdAt = iso0,
+                updatedAt = iso0,
+            ),
+        )
+
+        assertNotNull(repo.findDuplicateCandidate(TxSource.NOTIFICATION, 1800L, iso1Min, "瑞幸咖啡"))
+        assertNull(repo.findDuplicateCandidate(TxSource.NOTIFICATION, 1800L, iso1Min, "星巴克"))
+    }
+
+    @Test
+    fun `webdav url validation enforces https for public hosts and allows lan http`() {
+        val svc = SnapshotAndWebDavService(context)
+        assertEquals(
+            "https://dav.jianguoyun.com/dav/qinghe/qinghe_ledger_backup.json",
+            svc.normalizeWebDavTargetUrl("https://dav.jianguoyun.com/dav/qinghe/"),
+        )
+        assertEquals(
+            "http://192.168.1.20:5005/backup/qinghe_ledger_backup.json",
+            svc.normalizeWebDavTargetUrl("http://192.168.1.20:5005/backup"),
+        )
+        val publicHttpFailed = runCatching {
+            svc.normalizeWebDavTargetUrl("http://example.com/dav/")
+        }.isFailure
+        assertTrue(publicHttpFailed)
+    }
+
+    @Test
+    fun `room migrations 1 to 2 and 2 to 3 preserve v1 rows and add new schema`() {
+        val dbName = "migration_test_${System.currentTimeMillis()}.db"
+        val factory = FrameworkSQLiteOpenHelperFactory()
+        val config = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbName)
+            .callback(object : SupportSQLiteOpenHelper.Callback(1) {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    db.execSQL(
+                        """
+                        CREATE TABLE IF NOT EXISTS `accounts` (
+                            `id` TEXT NOT NULL,
+                            `name` TEXT NOT NULL,
+                            `type` TEXT NOT NULL,
+                            `initial_balance` INTEGER NOT NULL,
+                            `currency` TEXT NOT NULL,
+                            `include_in_assets` INTEGER NOT NULL,
+                            `archived` INTEGER NOT NULL,
+                            `sort_order` INTEGER NOT NULL,
+                            `created_at` TEXT NOT NULL,
+                            `updated_at` TEXT NOT NULL,
+                            `deleted_at` TEXT,
+                            PRIMARY KEY(`id`)
+                        )
+                        """.trimIndent(),
+                    )
+                    db.execSQL(
+                        """
+                        CREATE TABLE IF NOT EXISTS `transactions` (
+                            `id` TEXT NOT NULL,
+                            `type` TEXT NOT NULL,
+                            `amount` INTEGER NOT NULL,
+                            `account_id` TEXT NOT NULL,
+                            `to_account_id` TEXT,
+                            `category_id` TEXT,
+                            `occurred_at` TEXT NOT NULL,
+                            `merchant` TEXT,
+                            `note` TEXT,
+                            `source` TEXT NOT NULL,
+                            `candidate_id` TEXT,
+                            `created_at` TEXT NOT NULL,
+                            `updated_at` TEXT NOT NULL,
+                            `deleted_at` TEXT,
+                            PRIMARY KEY(`id`)
+                        )
+                        """.trimIndent(),
+                    )
+                }
+
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            })
+            .build()
+
+        val helper = factory.create(config)
+        try {
+            val sdb = helper.writableDatabase
+            sdb.execSQL(
+                "INSERT INTO accounts VALUES ('acc-1', '微信钱包', 'ewallet', 50000, 'CNY', 1, 0, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL)",
+            )
+            sdb.execSQL(
+                "INSERT INTO transactions VALUES ('tx-1', 'expense', 1200, 'acc-1', NULL, NULL, '2026-01-02T00:00:00.000Z', '咖啡店', '美式', 'manual', NULL, '2026-01-02T00:00:00.000Z', '2026-01-02T00:00:00.000Z', NULL)",
+            )
+
+            LedgerDatabase.MIGRATION_1_2.migrate(sdb)
+            LedgerDatabase.MIGRATION_2_3.migrate(sdb)
+
+            // Verify new tables exist and are queryable
+            sdb.query("SELECT COUNT(*) FROM quick_templates").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(0, c.getInt(0))
+            }
+            sdb.query("SELECT COUNT(*) FROM savings_goals").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(0, c.getInt(0))
+            }
+
+            // Verify v1 rows survived and new columns exist with NULL defaults
+            sdb.query("SELECT name, billing_day, repayment_day FROM accounts WHERE id = 'acc-1'").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals("微信钱包", c.getString(0))
+                assertTrue(c.isNull(1))
+                assertTrue(c.isNull(2))
+            }
+            sdb.query("SELECT amount, refunded_tx_id FROM transactions WHERE id = 'tx-1'").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(1200L, c.getLong(0))
+                assertTrue(c.isNull(1))
+            }
+        } finally {
+            helper.close()
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
+    fun `secret box handles empty legacy plaintext and graceful fallback`() {
+        assertEquals("", SecretBox.encrypt(""))
+        assertEquals("", SecretBox.decrypt(""))
+        assertEquals("legacy_plain", SecretBox.decrypt("legacy_plain"))
+        val encryptedOrFallback = SecretBox.encrypt("my-webdav-pass")
+        assertEquals("my-webdav-pass", SecretBox.decrypt(encryptedOrFallback))
     }
 }

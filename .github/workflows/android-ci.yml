@@ -1,0 +1,147 @@
+name: Android CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Generate debug keystore
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -noprompt \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Prepare release keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          RELEASE_KS="$RUNNER_TEMP/my-upload-key.jks"
+          if [ -n "${RELEASE_KEYSTORE_BASE64:-}" ] && [ -n "${RELEASE_STORE_PASSWORD:-}" ] && [ -n "${RELEASE_KEY_PASSWORD:-}" ]; then
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RELEASE_KS"
+            CLEAN_STORE_PW="$(printf '%s' "$RELEASE_STORE_PASSWORD" | tr -d '\r\n')"
+            CLEAN_KEY_PW="$(printf '%s' "$RELEASE_KEY_PASSWORD" | tr -d '\r\n')"
+            echo "::add-mask::$CLEAN_STORE_PW"
+            echo "::add-mask::$CLEAN_KEY_PW"
+            echo "KEYSTORE_PATH=$RELEASE_KS" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$CLEAN_STORE_PW" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$CLEAN_KEY_PW" >> "$GITHUB_ENV"
+            echo "### Release Signing" >> "$GITHUB_STEP_SUMMARY"
+            echo "Signed with configured \`RELEASE_KEYSTORE_BASE64\` secret." >> "$GITHUB_STEP_SUMMARY"
+          else
+            TEMP_PASS="$(openssl rand -hex 24)"
+            echo "::add-mask::$TEMP_PASS"
+            keytool -genkeypair -noprompt \
+              -keystore "$RELEASE_KS" \
+              -storepass "$TEMP_PASS" \
+              -alias upload \
+              -keypass "$TEMP_PASS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=QingheLedger Release,O=QingheLedger,C=CN"
+            echo "KEYSTORE_PATH=$RELEASE_KS" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
+            echo "::warning::RELEASE_KEYSTORE_BASE64 secret is not configured; generated a temporary per-run upload keystore."
+            echo "### Release Signing" >> "$GITHUB_STEP_SUMMARY"
+            echo "> **Note:** Signed with a **temporary per-run keystore** because \`RELEASE_KEYSTORE_BASE64\` / \`RELEASE_STORE_PASSWORD\` / \`RELEASE_KEY_PASSWORD\` secrets are not configured. This APK is R8-minified, resource-shrunk, and installable, but future upgrades require a persistent upload keystore in repository secrets." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Accept Android SDK licenses
+        run: |
+          SDKMANAGER="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null || true
+          fi
+
+      - name: Run unit tests, debug APK, and release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug assembleRelease
+
+      - name: Report APK sizes
+        if: success()
+        run: |
+          echo "### APK Sizes" >> "$GITHUB_STEP_SUMMARY"
+          ls -lh app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk | awk '{print "- `" $9 "`: **" $5 "**"}' >> "$GITHUB_STEP_SUMMARY"
+          ls -lh app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk
+
+      - name: Upload release APK
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: qinghe-ledger-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          retention-days: 30
+
+      - name: Upload release R8 mapping
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: qinghe-ledger-release-mapping
+          path: app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Upload debug APK
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: qinghe-ledger-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 14
+
+      - name: Upload Room schemas
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: room-schemas
+          path: app/schemas/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload unit test report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-test-reports
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 7

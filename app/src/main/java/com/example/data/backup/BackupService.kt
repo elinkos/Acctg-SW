@@ -198,6 +198,11 @@ class BackupService(
                         cur == null || inc.updatedAt >= cur.updatedAt
                     },
                 )
+                val existingOpIds = db.appMetaDao().getAllSyncOps().map { it.opId }.toHashSet()
+                val newOps = envelope.sync_ops.filter { it.opId !in existingOpIds }
+                if (newOps.isNotEmpty()) {
+                    db.appMetaDao().upsertSyncOps(newOps)
+                }
             }
         }
     }
@@ -235,19 +240,19 @@ class BackupService(
                 .mapNotNull { tags[it.tagId]?.name }
                 .joinToString("|")
             val row = listOf(
-                tx.id,
-                typeLabel,
-                amountYuan,
-                accName,
-                toAccName,
-                catName,
-                localTime,
-                tx.occurredAt,
-                tx.merchant ?: "",
-                tagNames,
-                tx.note ?: "",
-                TxSource.displayName(tx.source),
-            ).joinToString(",") { escapeCsv(it) }
+                tx.id to false,
+                typeLabel to true,
+                amountYuan to false,
+                accName to true,
+                toAccName to true,
+                catName to true,
+                localTime to false,
+                tx.occurredAt to false,
+                (tx.merchant ?: "") to true,
+                tagNames to true,
+                (tx.note ?: "") to true,
+                TxSource.displayName(tx.source) to true,
+            ).joinToString(",") { (value, sanitize) -> escapeCsv(value, sanitizeFormula = sanitize) }
             sb.appendLine(row)
         }
         return sb.toString()
@@ -255,29 +260,30 @@ class BackupService(
 
     fun parseCsvPreview(rawCsv: String, templateHint: CsvTemplateType? = null): CsvImportPreview {
         val cleanText = rawCsv.removePrefix("\uFEFF")
-        val lines = cleanText.lines().filter { it.isNotBlank() }
-        if (lines.isEmpty()) {
+        val records = parseCsvRecords(cleanText)
+            .filter { cols -> cols.any { it.isNotBlank() } }
+        if (records.isEmpty()) {
             return CsvImportPreview(CsvTemplateType.STANDARD, 0, emptyList(), emptyList())
         }
 
-        // Detect header line
+        // Detect header record
         var headerIdx = -1
         var detectedTemplate = templateHint ?: CsvTemplateType.STANDARD
-        for (i in lines.indices.take(35)) {
-            val line = lines[i]
-            if ((line.contains("交易时间") || line.contains("交易创建时间")) &&
-                line.contains("交易对方") &&
-                line.contains("收/支")
+        for (i in records.indices.take(35)) {
+            val joined = records[i].joinToString(",")
+            if ((joined.contains("交易时间") || joined.contains("交易创建时间")) &&
+                joined.contains("交易对方") &&
+                joined.contains("收/支")
             ) {
                 headerIdx = i
-                detectedTemplate = templateHint ?: if (line.contains("支付方式") && !line.contains("收/付款方式")) {
+                detectedTemplate = templateHint ?: if (joined.contains("支付方式") && !joined.contains("收/付款方式")) {
                     CsvTemplateType.WECHAT
                 } else {
                     CsvTemplateType.ALIPAY
                 }
                 break
             }
-            if (line.contains("时间") && line.contains("金额") && line.contains("类型")) {
+            if (joined.contains("时间") && joined.contains("金额") && joined.contains("类型")) {
                 headerIdx = i
                 detectedTemplate = templateHint ?: CsvTemplateType.STANDARD
                 break
@@ -285,26 +291,27 @@ class BackupService(
         }
 
         if (headerIdx < 0) headerIdx = 0
-        val headers = parseCsvLine(lines[headerIdx]).map { it.trim() }
+        val headers = records[headerIdx].map { it.trim() }
 
         val validRows = mutableListOf<ParsedCsvRow>()
         val errors = mutableListOf<CsvRowError>()
         var skippedCount = 0
         var totalCandidateRows = 0
 
-        for (idx in (headerIdx + 1) until lines.size) {
-            val rawLine = lines[idx].trim()
-            if (rawLine.isEmpty() ||
-                rawLine.startsWith("---") ||
-                rawLine.startsWith("===") ||
-                rawLine.startsWith("共计") ||
-                rawLine.startsWith("导出时间") ||
-                rawLine.startsWith("特别提示") ||
-                rawLine.startsWith("注：")
+        for (idx in (headerIdx + 1) until records.size) {
+            val cols = records[idx].map { it.trim() }
+            val rawLine = cols.joinToString(",")
+            val firstCell = cols.firstOrNull().orEmpty()
+            if (rawLine.isBlank() ||
+                firstCell.startsWith("---") ||
+                firstCell.startsWith("===") ||
+                firstCell.startsWith("共计") ||
+                firstCell.startsWith("导出时间") ||
+                firstCell.startsWith("特别提示") ||
+                firstCell.startsWith("注：")
             ) {
                 continue
             }
-            val cols = parseCsvLine(rawLine).map { it.trim() }
             if (cols.size < 3) {
                 errors += CsvRowError(idx + 1, "列数不足", rawLine)
                 continue
@@ -427,7 +434,7 @@ class BackupService(
         val timeRaw = col("付款时间", "交易时间", "交易创建时间")
         val occurredAtUtc = DateTimeUtil.formatUtcIso(DateTimeUtil.parseUtcIsoToMillis(timeRaw))
         val accountRaw = col("支付方式", "收/付款方式")
-            .replace(Regex("""\([^)]*\)"""), "")
+            .replace(PAREN_SUFFIX_REGEX, "")
             .trim()
         val accountName = accountRaw.takeIf { it.isNotBlank() && it != "/" } ?: defaultAccount
 
@@ -501,7 +508,14 @@ class BackupService(
             val tags = db.tagDao().getAllIncludingDeleted().filter { it.deletedAt == null }.toMutableList()
             val existingTxs = db.transactionDao().getAllIncludingDeleted()
                 .filter { it.deletedAt == null }
-                .map { Triple(DateTimeUtil.parseUtcIsoToMillis(it.occurredAt), it.amount, it.type) }
+                .map {
+                    CsvDedupKey(
+                        timeMillis = DateTimeUtil.parseUtcIsoToMillis(it.occurredAt),
+                        amountCents = it.amount,
+                        type = it.type,
+                        merchantKey = it.merchant?.trim()?.lowercase()?.takeIf { m -> m.isNotEmpty() },
+                    )
+                }
                 .toMutableList()
 
             suspend fun getOrCreateAccount(name: String): AccountEntity {
@@ -558,8 +572,15 @@ class BackupService(
 
             for (row in rows) {
                 val rowMillis = DateTimeUtil.parseUtcIsoToMillis(row.occurredAtUtc)
-                val isDuplicate = existingTxs.any { (exMillis, exAmount, exType) ->
-                    exType == row.type && exAmount == row.amountCents && abs(exMillis - rowMillis) <= 60_000L
+                val rowMerchantKey = row.merchant?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+                val isDuplicate = existingTxs.any { ex ->
+                    if (ex.type != row.type || ex.amountCents != row.amountCents || abs(ex.timeMillis - rowMillis) > 60_000L) {
+                        return@any false
+                    }
+                    if (ex.merchantKey != null && rowMerchantKey != null && ex.merchantKey != rowMerchantKey) {
+                        return@any false
+                    }
+                    true
                 }
                 if (isDuplicate) {
                     skippedDuplicateCount++
@@ -589,7 +610,7 @@ class BackupService(
                     updatedAt = now,
                 )
                 db.transactionDao().upsert(tx)
-                existingTxs += Triple(rowMillis, row.amountCents, row.type)
+                existingTxs += CsvDedupKey(rowMillis, row.amountCents, row.type, rowMerchantKey)
 
                 if (row.tags.isNotEmpty()) {
                     val txTags = row.tags.map { tagName ->
@@ -609,40 +630,73 @@ class BackupService(
         return CsvImportResult(importedCount, skippedDuplicateCount)
     }
 
-    private fun escapeCsv(value: String): String {
-        val needsQuotes = value.contains(',') || value.contains('"') || value.contains('\n') || value.contains('\r')
-        return if (needsQuotes) "\"${value.replace("\"", "\"\"")}\"" else value
+    private data class CsvDedupKey(
+        val timeMillis: Long,
+        val amountCents: Long,
+        val type: String,
+        val merchantKey: String?,
+    )
+
+    private fun escapeCsv(value: String, sanitizeFormula: Boolean = true): String {
+        val safeValue = if (sanitizeFormula &&
+            value.isNotEmpty() &&
+            value[0] in charArrayOf('=', '+', '-', '@', '\t', '\r')
+        ) {
+            "'$value"
+        } else {
+            value
+        }
+        val needsQuotes = safeValue.contains(',') ||
+            safeValue.contains('"') ||
+            safeValue.contains('\n') ||
+            safeValue.contains('\r')
+        return if (needsQuotes) "\"${safeValue.replace("\"", "\"\"")}\"" else safeValue
     }
 
-    private fun parseCsvLine(line: String): List<String> {
-        val result = mutableListOf<String>()
-        val current = StringBuilder()
+    private fun parseCsvRecords(content: String): List<List<String>> {
+        val records = mutableListOf<List<String>>()
+        val currentRow = mutableListOf<String>()
+        val currentField = StringBuilder()
         var inQuotes = false
         var i = 0
-        while (i < line.length) {
-            val ch = line[i]
+        while (i < content.length) {
+            val ch = content[i]
             when {
                 ch == '"' -> {
-                    if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
-                        current.append('"')
+                    if (inQuotes && i + 1 < content.length && content[i + 1] == '"') {
+                        currentField.append('"')
                         i++
                     } else {
                         inQuotes = !inQuotes
                     }
                 }
                 ch == ',' && !inQuotes -> {
-                    result += current.toString()
-                    current.clear()
+                    currentRow += currentField.toString()
+                    currentField.clear()
                 }
-                else -> current.append(ch)
+                (ch == '\n' || ch == '\r') && !inQuotes -> {
+                    if (ch == '\r' && i + 1 < content.length && content[i + 1] == '\n') {
+                        i++
+                    }
+                    currentRow += currentField.toString()
+                    currentField.clear()
+                    records += currentRow.toList()
+                    currentRow.clear()
+                }
+                else -> currentField.append(ch)
             }
             i++
         }
-        result += current.toString()
-        return result
+        if (currentField.isNotEmpty() || currentRow.isNotEmpty()) {
+            currentRow += currentField.toString()
+            records += currentRow.toList()
+        }
+        return records
     }
 
     companion object {
+        private val PAREN_SUFFIX_REGEX = Regex("""\([^)]*\)""")
+
         fun decodeCsvBytes(bytes: ByteArray): String {
             if (bytes.size >= 3 &&
                 bytes[0] == 0xEF.toByte() &&

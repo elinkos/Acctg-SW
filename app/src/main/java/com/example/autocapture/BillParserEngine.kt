@@ -6,6 +6,7 @@ import com.example.core.UuidV7
 import com.example.data.db.CandidateBillEntity
 import com.example.data.db.CandidateStatus
 import com.example.data.db.TxType
+import java.util.concurrent.ConcurrentHashMap
 
 sealed interface ParseOutcome {
     data object Irrelevant : ParseOutcome
@@ -42,6 +43,20 @@ object BillParserEngine {
     private val incomeKeywords = listOf("收款", "入账", "到账", "收入", "转入", "退款", "工资", "代发", "收到")
     private val expenseKeywords = listOf("付款", "消费", "支出", "支付", "扣款", "刷卡", "花呗")
     private val verificationCodeKeywords = listOf("验证码", "动态码", "校验码", "短信验证", "OTP")
+    private val fallbackYuanRegex = Regex("""([0-9]+(?:\.[0-9]{1,2})?)\s*元""")
+    private val regexCache = ConcurrentHashMap<String, Regex>()
+
+    private fun compiledRegex(pattern: String, ignoreCase: Boolean): Regex? {
+        val cacheKey = "${if (ignoreCase) "i" else "s"}:$pattern"
+        regexCache[cacheKey]?.let { return it }
+        val compiled = runCatching {
+            if (ignoreCase) Regex(pattern, RegexOption.IGNORE_CASE) else Regex(pattern)
+        }.getOrNull() ?: return null
+        if (regexCache.size < 128) {
+            regexCache[cacheKey] = compiled
+        }
+        return compiled
+    }
 
     fun parse(
         rawText: String,
@@ -77,15 +92,14 @@ object BillParserEngine {
                 continue
             }
 
-            val amountRegex = runCatching { Regex(rule.amountRegex, RegexOption.IGNORE_CASE) }.getOrNull()
-                ?: continue
+            val amountRegex = compiledRegex(rule.amountRegex, ignoreCase = true) ?: continue
             val match = amountRegex.find(text)
             if (match != null) {
                 val amountStr = match.groupValues.getOrNull(1)
                 val cents = MoneyUtil.yuanStringToCents(amountStr)
                 if (cents != null && cents > 0) {
                     val merchant = rule.merchantRegex?.let { mr ->
-                        runCatching { Regex(mr) }.getOrNull()?.find(text)?.groupValues?.getOrNull(1)?.trim()
+                        compiledRegex(mr, ignoreCase = false)?.find(text)?.groupValues?.getOrNull(1)?.trim()
                     }?.takeIf { it.isNotBlank() }
 
                     val txType = when (rule.txType) {
@@ -117,7 +131,7 @@ object BillParserEngine {
             return ParseOutcome.Irrelevant
         }
 
-        val fallbackAmount = Regex("""([0-9]+(?:\.[0-9]{1,2})?)\s*元""").find(text)
+        val fallbackAmount = fallbackYuanRegex.find(text)
             ?.groupValues?.getOrNull(1)
             ?.let { MoneyUtil.yuanStringToCents(it) }
 

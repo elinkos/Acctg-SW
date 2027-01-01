@@ -5,21 +5,23 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PieChart
-import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PieChart
-import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -103,6 +105,7 @@ object Routes {
 
 class MainActivity : FragmentActivity() {
     private lateinit var viewModel: LedgerViewModel
+    private var prefsLoadedState = mutableStateOf(false)
     private var isLockedState = mutableStateOf(false)
     private var lockErrorState = mutableStateOf<String?>(null)
     private var pendingDeepRoute = mutableStateOf<String?>(null)
@@ -129,6 +132,7 @@ class MainActivity : FragmentActivity() {
             if (prefs.launchToAddMode && !hasExplicitDest && pendingDeepRoute.value == null) {
                 pendingDeepRoute.value = Routes.ADD_EDIT_TX
             }
+            prefsLoadedState.value = true
         }
 
         handleIncomingIntent(intent)
@@ -136,7 +140,13 @@ class MainActivity : FragmentActivity() {
         setContent {
             val prefs by viewModel.prefsState.collectAsStateWithLifecycle()
             QingheLedgerTheme(darkThemeMode = prefs.darkThemeMode) {
-                if (isLockedState.value && prefs.appLockEnabled) {
+                if (!prefsLoadedState.value) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background),
+                    )
+                } else if (isLockedState.value) {
                     AppLockOverlay(
                         biometricEnabled = prefs.biometricEnabled,
                         errorMessage = lockErrorState.value,
@@ -273,6 +283,7 @@ fun LedgerAppShell(
     val quickTemplates by viewModel.quickTemplates.collectAsStateWithLifecycle()
     val savingsGoals by viewModel.savingsGoals.collectAsStateWithLifecycle()
     val merchantRules by viewModel.merchantRules.collectAsStateWithLifecycle()
+    val parsingRuleSet by viewModel.parsingRuleSet.collectAsStateWithLifecycle()
 
     val accounts = remember(accountsWithBalance) { accountsWithBalance.map { it.account } }
     val accountsMap = remember(accounts) { accounts.associateBy { it.id } }
@@ -365,6 +376,7 @@ fun LedgerAppShell(
                     quickTemplates = quickTemplates,
                     savingsGoals = savingsGoals,
                     merchantRules = merchantRules,
+                    parsingRuleSet = parsingRuleSet,
                     onSuppressNextLock = onSuppressNextLock,
                     onShowUndoSaved = { savedId ->
                         scope.launch {
@@ -425,7 +437,7 @@ private fun BottomNavBar(
             onClick = { onSelect(Routes.TRANSACTIONS) },
             icon = {
                 Icon(
-                    if (currentRoute == Routes.TRANSACTIONS) Icons.Rounded.ReceiptLong else Icons.Outlined.ReceiptLong,
+                    if (currentRoute == Routes.TRANSACTIONS) Icons.AutoMirrored.Rounded.ReceiptLong else Icons.AutoMirrored.Outlined.ReceiptLong,
                     contentDescription = "明细",
                 )
             },
@@ -483,7 +495,7 @@ private fun SideNavRail(
         NavigationRailItem(
             selected = currentRoute == Routes.TRANSACTIONS,
             onClick = { onSelect(Routes.TRANSACTIONS) },
-            icon = { Icon(Icons.Rounded.ReceiptLong, contentDescription = "明细") },
+            icon = { Icon(Icons.AutoMirrored.Rounded.ReceiptLong, contentDescription = "明细") },
             label = { Text("明细") },
         )
         NavigationRailItem(
@@ -538,6 +550,7 @@ private fun LedgerNavHost(
     quickTemplates: List<com.example.data.db.QuickTemplateEntity>,
     savingsGoals: List<com.example.data.db.SavingsGoalEntity>,
     merchantRules: List<com.example.data.db.MerchantRuleEntity>,
+    parsingRuleSet: com.example.autocapture.ParsingRuleSet,
     onSuppressNextLock: () -> Unit,
     onShowUndoSaved: (String) -> Unit,
     onShowUndoDeleted: () -> Unit,
@@ -809,7 +822,7 @@ private fun LedgerNavHost(
             AutoCaptureSettingsScreen(
                 notificationCaptureEnabled = prefs.notificationCaptureEnabled,
                 smsCaptureEnabled = prefs.smsCaptureEnabled,
-                ruleSet = viewModel.getParsingRuleSet(),
+                ruleSet = parsingRuleSet,
                 currencySymbol = prefs.currencySymbol,
                 onToggleNotificationCapture = viewModel::setNotificationCaptureEnabled,
                 onToggleSmsCapture = viewModel::setSmsCaptureEnabled,
@@ -866,7 +879,7 @@ private fun LedgerNavHost(
                 merchantRules = merchantRules,
                 categories = categories,
                 accounts = accounts,
-                parsingRuleSet = viewModel.getParsingRuleSet(),
+                parsingRuleSet = parsingRuleSet,
                 onSaveMerchantRule = viewModel::saveMerchantRule,
                 onDeleteMerchantRule = viewModel::deleteMerchantRule,
                 onToggleParsingRule = viewModel::toggleParsingRule,

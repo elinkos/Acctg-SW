@@ -16,6 +16,7 @@ import com.example.core.NotificationHelper
 import com.example.data.db.TxType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -27,7 +28,7 @@ class QuickLedgerWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray,
     ) {
         val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        widgetScope.launch {
             try {
                 updateWidgets(context, appWidgetManager, appWidgetIds)
             } finally {
@@ -40,7 +41,7 @@ class QuickLedgerWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
         if (intent.action == ACTION_LOG_TOP_TEMPLATE) {
             val pendingResult = goAsync()
-            CoroutineScope(Dispatchers.IO).launch {
+            widgetScope.launch {
                 try {
                     val app = context.applicationContext as? LedgerApplication ?: return@launch
                     val tpl = app.container.repository.quickTemplatesFlow.first().firstOrNull()
@@ -57,6 +58,7 @@ class QuickLedgerWidgetProvider : AppWidgetProvider() {
 
     companion object {
         const val ACTION_LOG_TOP_TEMPLATE = "com.example.quick.ACTION_LOG_TOP_TEMPLATE"
+        private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         fun refreshAll(context: Context) {
             runCatching {
@@ -65,7 +67,7 @@ class QuickLedgerWidgetProvider : AppWidgetProvider() {
                     ComponentName(context, QuickLedgerWidgetProvider::class.java),
                 )
                 if (ids.isNotEmpty()) {
-                    CoroutineScope(Dispatchers.IO).launch {
+                    widgetScope.launch {
                         updateWidgets(context, manager, ids)
                     }
                 }

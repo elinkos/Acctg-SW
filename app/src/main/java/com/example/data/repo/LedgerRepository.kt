@@ -349,7 +349,14 @@ class LedgerRepository(
 
     suspend fun restoreTransaction(id: String) {
         val now = DateTimeUtil.nowUtcIso()
-        txDao.restore(id, now)
+        db.withTransaction {
+            val prevDeletedAt = txDao.getById(id)?.deletedAt
+            txDao.restore(id, now)
+            if (prevDeletedAt != null) {
+                txTagDao.restoreByTransaction(id, prevDeletedAt, now)
+                attachmentDao.restoreByTransaction(id, prevDeletedAt, now)
+            }
+        }
         QuickLedgerWidgetProvider.refreshAll(context)
     }
 
@@ -411,7 +418,7 @@ class LedgerRepository(
                             context = context,
                             title = "「$catName」预算已超支 (${catPct}%)",
                             body = "已支出 ${MoneyUtil.formatCents(catSpent, sym)} / 预算 ${MoneyUtil.formatCents(catBudget.amount, sym)}",
-                            notificationId = 3100 + catBudget.categoryId.hashCode(),
+                            notificationId = 10_000 + (catBudget.categoryId.hashCode() and 0x0FFF),
                         )
                     }
                 } else if (catPct >= 80) {
@@ -422,7 +429,7 @@ class LedgerRepository(
                             context = context,
                             title = "「$catName」预算预警 (${catPct}%)",
                             body = "已支出 ${MoneyUtil.formatCents(catSpent, sym)} / 预算 ${MoneyUtil.formatCents(catBudget.amount, sym)}",
-                            notificationId = 3200 + catBudget.categoryId.hashCode(),
+                            notificationId = 15_000 + (catBudget.categoryId.hashCode() and 0x0FFF),
                         )
                     }
                 }
@@ -546,11 +553,34 @@ class LedgerRepository(
         source: String,
         amountCents: Long,
         parsedTimeUtc: String,
+        merchant: String? = null,
     ): CandidateBillEntity? {
         val centerMillis = DateTimeUtil.parseUtcIsoToMillis(parsedTimeUtc)
         val windowStart = DateTimeUtil.formatUtcIso(centerMillis - 5 * 60 * 1000L)
         val windowEnd = DateTimeUtil.formatUtcIso(centerMillis + 5 * 60 * 1000L)
-        return candidateDao.findDuplicateInWindow(source, amountCents, windowStart, windowEnd)
+        val existing = candidateDao.findDuplicateInWindow(source, amountCents, windowStart, windowEnd)
+            ?: return null
+        val incMerchant = merchant?.trim()?.takeIf { it.isNotEmpty() }
+        val exMerchant = existing.parsedMerchant?.trim()?.takeIf { it.isNotEmpty() }
+        if (incMerchant != null && exMerchant != null && !incMerchant.equals(exMerchant, ignoreCase = true)) {
+            return null
+        }
+        return existing
+    }
+
+    suspend fun insertCandidateIfNotDuplicate(candidate: CandidateBillEntity): Boolean {
+        val parsedAmount = candidate.parsedAmount
+        if (parsedAmount != null) {
+            val dup = findDuplicateCandidate(
+                source = candidate.source,
+                amountCents = parsedAmount,
+                parsedTimeUtc = candidate.parsedTime,
+                merchant = candidate.parsedMerchant,
+            )
+            if (dup != null) return false
+        }
+        insertCandidate(candidate)
+        return true
     }
 
     suspend fun insertCandidate(candidate: CandidateBillEntity) {

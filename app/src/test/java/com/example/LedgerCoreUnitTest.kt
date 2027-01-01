@@ -11,6 +11,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.security.MessageDigest
 import java.util.Calendar
 
 class LedgerCoreUnitTest {
@@ -64,8 +65,38 @@ class LedgerCoreUnitTest {
     fun `pin hashing and verification works securely`() {
         val salt = SecurityUtil.generateSalt()
         val hash = SecurityUtil.hashPin("135790", salt)
+        assertTrue(hash.startsWith("sha256-iter$"))
         assertTrue(SecurityUtil.verifyPin("135790", salt, hash))
         assertFalse(SecurityUtil.verifyPin("000000", salt, hash))
+
+        // Backward compatibility with legacy single-round SHA-256 hashes
+        val legacyHash = MessageDigest.getInstance("SHA-256")
+            .digest("$salt:246810".toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        assertTrue(SecurityUtil.verifyPin("246810", salt, legacyHash))
+        assertFalse(SecurityUtil.verifyPin("111111", salt, legacyHash))
+    }
+
+    @Test
+    fun `bill parser extracts comma formatted bank amount`() {
+        val bank = BillParserEngine.parse(
+            rawText = "您尾号1234储蓄卡支出人民币1,234.50元，商户：山姆会员店",
+            packageName = "cmb.pb",
+        )
+        assertTrue(bank is ParseOutcome.Parsed)
+        bank as ParseOutcome.Parsed
+        assertEquals(123450L, bank.amountCents)
+        assertEquals("expense", bank.txType)
+    }
+
+    @Test
+    fun `formatDayHeader labels today and yesterday correctly`() {
+        val todayKey = DateTimeUtil.localDayKey(DateTimeUtil.nowUtcIso())
+        assertTrue(DateTimeUtil.formatDayHeader(todayKey).startsWith("今天"))
+
+        val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+        val yesterdayKey = DateTimeUtil.localDayKey(DateTimeUtil.formatUtcIso(cal.timeInMillis))
+        assertTrue(DateTimeUtil.formatDayHeader(yesterdayKey).startsWith("昨天"))
     }
 
     @Test

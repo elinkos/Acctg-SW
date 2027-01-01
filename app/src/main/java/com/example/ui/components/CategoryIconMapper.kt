@@ -1,6 +1,9 @@
 package com.example.ui.components
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AddCard
@@ -29,10 +32,8 @@ import androidx.compose.material.icons.rounded.LocalTaxi
 import androidx.compose.material.icons.rounded.Luggage
 import androidx.compose.material.icons.rounded.LunchDining
 import androidx.compose.material.icons.rounded.Medication
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Payments
-import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Redeem
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Savings
@@ -43,13 +44,13 @@ import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Theaters
-import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Wallet
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.data.db.AccountType
+import java.util.concurrent.ConcurrentHashMap
 
 object CategoryIconMapper {
     val availableIcons: List<Pair<String, ImageVector>> = listOf(
@@ -79,7 +80,7 @@ object CategoryIconMapper {
         "medication" to Icons.Rounded.Medication,
         "health_and_safety" to Icons.Rounded.HealthAndSafety,
         "school" to Icons.Rounded.School,
-        "menu_book" to Icons.Rounded.MenuBook,
+        "menu_book" to Icons.AutoMirrored.Rounded.MenuBook,
         "cast_for_education" to Icons.Rounded.CastForEducation,
         "card_giftcard" to Icons.Rounded.CardGiftcard,
         "redeem" to Icons.Rounded.Redeem,
@@ -88,12 +89,12 @@ object CategoryIconMapper {
         "account_balance_wallet" to Icons.Rounded.AccountBalanceWallet,
         "schedule" to Icons.Rounded.Schedule,
         "emoji_events" to Icons.Rounded.EmojiEvents,
-        "trending_up" to Icons.Rounded.TrendingUp,
+        "trending_up" to Icons.AutoMirrored.Rounded.TrendingUp,
         "savings" to Icons.Rounded.Savings,
         "candlestick_chart" to Icons.Rounded.CandlestickChart,
         "work" to Icons.Rounded.Work,
         "add_card" to Icons.Rounded.AddCard,
-        "receipt_long" to Icons.Rounded.ReceiptLong,
+        "receipt_long" to Icons.AutoMirrored.Rounded.ReceiptLong,
         "swap_horiz" to Icons.Rounded.SwapHoriz,
         "category" to Icons.Rounded.Category,
     )
@@ -116,10 +117,17 @@ object CategoryIconMapper {
         "#EF4444", "#15803D", "#0D9488", "#64748B",
     )
 
+    private val colorCache = ConcurrentHashMap<String, Color>()
+
     fun parseColor(hex: String?, fallback: Color): Color {
         if (hex.isNullOrBlank()) return fallback
+        colorCache[hex]?.let { return it }
         return runCatching {
-            Color(android.graphics.Color.parseColor(hex))
+            val parsed = Color(android.graphics.Color.parseColor(hex))
+            if (colorCache.size < 64) {
+                colorCache[hex] = parsed
+            }
+            parsed
         }.getOrDefault(fallback)
     }
 }

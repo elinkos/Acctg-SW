@@ -25,7 +25,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SavingsGoalEntity::class,
     ],
     version = DefaultSeedData.SCHEMA_VERSION,
-    exportSchema = false,
+    exportSchema = true,
 )
 abstract class LedgerDatabase : RoomDatabase() {
     abstract fun accountDao(): AccountDao

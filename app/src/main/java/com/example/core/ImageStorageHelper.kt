@@ -3,6 +3,8 @@ package com.example.core
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import androidx.core.content.FileProvider
 import java.io.File
@@ -42,9 +44,20 @@ object ImageStorageHelper {
                 }
             }
             val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            val bitmap = context.contentResolver.openInputStream(sourceUri)?.use { input ->
+            val decoded = context.contentResolver.openInputStream(sourceUri)?.use { input ->
                 BitmapFactory.decodeStream(input, null, decodeOpts)
             } ?: return null
+
+            val orientation = runCatching {
+                context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                    ExifInterface(input).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL,
+                    )
+                } ?: ExifInterface.ORIENTATION_NORMAL
+            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+            val bitmap = transformBitmap(decoded, orientation, maxDim)
 
             val attachmentsDir = File(context.filesDir, "attachments").apply { mkdirs() }
             val outFile = File(attachmentsDir, "att_${UuidV7.generate()}.jpg")
@@ -58,6 +71,36 @@ object ImageStorageHelper {
                 sizeBytes = outFile.length(),
             )
         }.getOrNull()
+    }
+
+    private fun transformBitmap(source: Bitmap, orientation: Int, maxDim: Int): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+        }
+        val longestSide = maxOf(source.width, source.height)
+        if (longestSide > maxDim) {
+            val scale = maxDim.toFloat() / longestSide.toFloat()
+            matrix.postScale(scale, scale)
+        }
+        if (matrix.isIdentity) return source
+        val transformed = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+        if (transformed !== source) {
+            source.recycle()
+        }
+        return transformed
     }
 
     data class StorageStats(

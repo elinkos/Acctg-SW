@@ -63,11 +63,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Calendar
 
-private data class ComputedStatsUi(
+private data class BasePeriodStatsUi(
+    val monthTxs: List<TransactionEntity> = emptyList(),
     val totalIncome: Long = 0L,
     val totalExpense: Long = 0L,
     val dailyPoints: List<DailyCashflowPoint> = emptyList(),
-    val categorySlices: List<CategorySlice> = emptyList(),
     val sixCyclePoints: List<MonthlyCyclePoint> = emptyList(),
     val selectedYear: Int = Calendar.getInstance().get(Calendar.YEAR),
     val annualSummary: Triple<Long, Long, Long> = Triple(0L, 0L, 0L),
@@ -93,14 +93,11 @@ fun StatisticsScreen(
     var statType by remember { mutableStateOf(TxType.EXPENSE) }
     var selectedSliceId by remember(monthPeriod, statType) { mutableStateOf<String?>(null) }
 
-    val stats by produceState(
-        initialValue = ComputedStatsUi(),
+    val baseStats by produceState(
+        initialValue = BasePeriodStatsUi(),
         allTransactions,
-        categories,
         monthPeriod,
         billingCycleStartDay,
-        statType,
-        primaryColor,
     ) {
         value = withContext(Dispatchers.Default) {
             val (startUtc, endUtc) = DateTimeUtil.cycleRangeUtcIso(monthPeriod, billingCycleStartDay)
@@ -132,8 +129,76 @@ fun StatisticsScreen(
                 guard++
             }
 
+            val cycleRanges = (-5..0).map { offset ->
+                val p = DateTimeUtil.shiftMonthPeriod(monthPeriod, offset)
+                val (s, e) = DateTimeUtil.cycleRangeUtcIso(p, billingCycleStartDay)
+                Triple(p, s, e)
+            }
+            val selectedYear = monthPeriod.substringBefore("-").toIntOrNull()
+                ?: Calendar.getInstance().get(Calendar.YEAR)
+            val (ys, ye) = DateTimeUtil.yearRangeUtcIso(selectedYear)
+
+            val cycleExp = LongArray(cycleRanges.size)
+            val cycleInc = LongArray(cycleRanges.size)
+            var yIncome = 0L
+            var yGrossExp = 0L
+            var yRefund = 0L
+
+            // Single pass over allTransactions for 6-month trend and annual summary
+            allTransactions.forEach { tx ->
+                val occ = tx.occurredAt
+                if (occ in ys..ye) {
+                    when (tx.type) {
+                        TxType.INCOME -> yIncome += tx.amount
+                        TxType.EXPENSE -> yGrossExp += tx.amount
+                        TxType.REFUND -> yRefund += tx.amount
+                    }
+                }
+                for (i in cycleRanges.indices) {
+                    val (_, s, e) = cycleRanges[i]
+                    if (occ in s..e) {
+                        when (tx.type) {
+                            TxType.INCOME -> cycleInc[i] += tx.amount
+                            TxType.EXPENSE -> cycleExp[i] += tx.amount
+                            TxType.REFUND -> cycleExp[i] -= tx.amount
+                        }
+                    }
+                }
+            }
+
+            val sixCyclePoints = cycleRanges.mapIndexed { i, (p, _, _) ->
+                val m = p.substringAfter("-").toIntOrNull() ?: 1
+                MonthlyCyclePoint(
+                    periodLabel = "${m}月",
+                    expenseCents = cycleExp[i].coerceAtLeast(0L),
+                    incomeCents = cycleInc[i],
+                )
+            }
+            val yExpense = (yGrossExp - yRefund).coerceAtLeast(0L)
+
+            BasePeriodStatsUi(
+                monthTxs = monthTxs,
+                totalIncome = totalIncome,
+                totalExpense = totalExpense,
+                dailyPoints = dailyPoints,
+                sixCyclePoints = sixCyclePoints,
+                selectedYear = selectedYear,
+                annualSummary = Triple(yIncome, yExpense, yIncome - yExpense),
+            )
+        }
+    }
+
+    val categorySlices by produceState(
+        initialValue = emptyList<CategorySlice>(),
+        baseStats.monthTxs,
+        categories,
+        statType,
+        primaryColor,
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val monthTxs = baseStats.monthTxs
             val catMap = categories.associateBy { it.id }
-            val categorySlices = if (statType == TxType.EXPENSE) {
+            if (statType == TxType.EXPENSE) {
                 val netByRoot = mutableMapOf<String, Long>()
                 monthTxs.forEach { tx ->
                     if (tx.type == TxType.EXPENSE || tx.type == TxType.REFUND) {
@@ -175,49 +240,15 @@ fun StatisticsScreen(
                     )
                 }.sortedByDescending { it.amountCents }
             }
-
-            val sixCyclePoints = (-5..0).map { offset ->
-                val p = DateTimeUtil.shiftMonthPeriod(monthPeriod, offset)
-                val (s, e) = DateTimeUtil.cycleRangeUtcIso(p, billingCycleStartDay)
-                val txs = allTransactions.filter { it.occurredAt in s..e }
-                val exp = (txs.filter { it.type == TxType.EXPENSE }.sumOf { it.amount } -
-                    txs.filter { it.type == TxType.REFUND }.sumOf { it.amount }).coerceAtLeast(0L)
-                val inc = txs.filter { it.type == TxType.INCOME }.sumOf { it.amount }
-                val m = p.substringAfter("-").toIntOrNull() ?: 1
-                MonthlyCyclePoint(
-                    periodLabel = "${m}月",
-                    expenseCents = exp,
-                    incomeCents = inc,
-                )
-            }
-
-            val selectedYear = monthPeriod.substringBefore("-").toIntOrNull()
-                ?: Calendar.getInstance().get(Calendar.YEAR)
-            val (ys, ye) = DateTimeUtil.yearRangeUtcIso(selectedYear)
-            val yearTxs = allTransactions.filter { it.occurredAt in ys..ye }
-            val yIncome = yearTxs.filter { it.type == TxType.INCOME }.sumOf { it.amount }
-            val yExpense = (yearTxs.filter { it.type == TxType.EXPENSE }.sumOf { it.amount } -
-                yearTxs.filter { it.type == TxType.REFUND }.sumOf { it.amount }).coerceAtLeast(0L)
-
-            ComputedStatsUi(
-                totalIncome = totalIncome,
-                totalExpense = totalExpense,
-                dailyPoints = dailyPoints,
-                categorySlices = categorySlices,
-                sixCyclePoints = sixCyclePoints,
-                selectedYear = selectedYear,
-                annualSummary = Triple(yIncome, yExpense, yIncome - yExpense),
-            )
         }
     }
 
-    val totalIncome = stats.totalIncome
-    val totalExpense = stats.totalExpense
-    val dailyPoints = stats.dailyPoints
-    val categorySlices = stats.categorySlices
-    val sixCyclePoints = stats.sixCyclePoints
-    val selectedYear = stats.selectedYear
-    val annualSummary = stats.annualSummary
+    val totalIncome = baseStats.totalIncome
+    val totalExpense = baseStats.totalExpense
+    val dailyPoints = baseStats.dailyPoints
+    val sixCyclePoints = baseStats.sixCyclePoints
+    val selectedYear = baseStats.selectedYear
+    val annualSummary = baseStats.annualSummary
 
     val totalAssets = remember(accountsWithBalance) {
         accountsWithBalance.filter { !it.account.archived && it.account.includeInAssets && it.currentBalance > 0 }

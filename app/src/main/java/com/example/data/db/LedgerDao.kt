@@ -98,14 +98,18 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): TransactionEntity?
 
+    @Query("SELECT COUNT(*) FROM transactions")
+    suspend fun countAllIncludingDeleted(): Int
+
     @Query("SELECT * FROM transactions ORDER BY occurred_at DESC")
     suspend fun getAllIncludingDeleted(): List<TransactionEntity>
 
     @Query(
         """
-        SELECT DISTINCT merchant FROM transactions
+        SELECT merchant FROM transactions
         WHERE deleted_at IS NULL AND merchant IS NOT NULL AND TRIM(merchant) != ''
-        ORDER BY occurred_at DESC
+        GROUP BY merchant
+        ORDER BY MAX(occurred_at) DESC
         LIMIT 50
         """,
     )
@@ -227,8 +231,11 @@ interface TransactionTagDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<TransactionTagEntity>)
 
-    @Query("UPDATE transaction_tags SET deleted_at = :deletedAt, updated_at = :deletedAt WHERE transaction_id = :txId")
+    @Query("UPDATE transaction_tags SET deleted_at = :deletedAt, updated_at = :deletedAt WHERE transaction_id = :txId AND deleted_at IS NULL")
     suspend fun softDeleteByTransaction(txId: String, deletedAt: String)
+
+    @Query("UPDATE transaction_tags SET deleted_at = NULL, updated_at = :updatedAt WHERE transaction_id = :txId AND deleted_at = :deletedAt")
+    suspend fun restoreByTransaction(txId: String, deletedAt: String, updatedAt: String)
 
     @Query("DELETE FROM transaction_tags")
     suspend fun hardDeleteAll()
@@ -251,8 +258,11 @@ interface AttachmentDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<AttachmentEntity>)
 
-    @Query("UPDATE attachments SET deleted_at = :deletedAt, updated_at = :deletedAt WHERE transaction_id = :txId")
+    @Query("UPDATE attachments SET deleted_at = :deletedAt, updated_at = :deletedAt WHERE transaction_id = :txId AND deleted_at IS NULL")
     suspend fun softDeleteByTransaction(txId: String, deletedAt: String)
+
+    @Query("UPDATE attachments SET deleted_at = NULL, updated_at = :updatedAt WHERE transaction_id = :txId AND deleted_at = :deletedAt")
+    suspend fun restoreByTransaction(txId: String, deletedAt: String, updatedAt: String)
 
     @Query("UPDATE attachments SET deleted_at = :deletedAt, updated_at = :deletedAt WHERE id = :id")
     suspend fun softDeleteById(id: String, deletedAt: String)

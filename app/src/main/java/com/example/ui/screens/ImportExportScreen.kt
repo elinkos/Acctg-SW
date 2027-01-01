@@ -411,9 +411,9 @@ fun ImportExportScreen(
                     tonalElevation = 1.dp,
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("WebDAV 云盘加密/私有备份（可选）", style = MaterialTheme.typography.titleMedium)
+                        Text("WebDAV 云盘私有备份（可选）", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "支持坚果云、Nextcloud、NAS 等标准 WebDAV 目录，仅在您手动点击上传或下载时联网。",
+                            "支持坚果云、Nextcloud、NAS 等标准 WebDAV 目录，仅在您手动点击上传或下载时联网；公网地址强制 HTTPS（局域网/NAS 支持 HTTP）。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
