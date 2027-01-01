@@ -23,10 +23,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
@@ -54,10 +54,14 @@ jobs:
         run: |
           RELEASE_KS="$RUNNER_TEMP/my-upload-key.jks"
           if [ -n "${RELEASE_KEYSTORE_BASE64:-}" ] && [ -n "${RELEASE_STORE_PASSWORD:-}" ] && [ -n "${RELEASE_KEY_PASSWORD:-}" ]; then
-            echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RELEASE_KS"
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RELEASE_KS"
+            CLEAN_STORE_PW="$(printf '%s' "$RELEASE_STORE_PASSWORD" | tr -d '\r\n')"
+            CLEAN_KEY_PW="$(printf '%s' "$RELEASE_KEY_PASSWORD" | tr -d '\r\n')"
+            echo "::add-mask::$CLEAN_STORE_PW"
+            echo "::add-mask::$CLEAN_KEY_PW"
             echo "KEYSTORE_PATH=$RELEASE_KS" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=$RELEASE_STORE_PASSWORD" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$RELEASE_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$CLEAN_STORE_PW" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$CLEAN_KEY_PW" >> "$GITHUB_ENV"
             echo "### Release Signing" >> "$GITHUB_STEP_SUMMARY"
             echo "Signed with configured \`RELEASE_KEYSTORE_BASE64\` secret." >> "$GITHUB_STEP_SUMMARY"
           else
@@ -101,7 +105,7 @@ jobs:
 
       - name: Upload release APK
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: qinghe-ledger-release-apk
           path: app/build/outputs/apk/release/*.apk
@@ -109,7 +113,7 @@ jobs:
 
       - name: Upload release R8 mapping
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: qinghe-ledger-release-mapping
           path: app/build/outputs/mapping/release/mapping.txt
@@ -118,7 +122,7 @@ jobs:
 
       - name: Upload debug APK
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: qinghe-ledger-debug-apk
           path: app/build/outputs/apk/debug/*.apk
@@ -126,7 +130,7 @@ jobs:
 
       - name: Upload Room schemas
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: room-schemas
           path: app/schemas/
@@ -135,7 +139,7 @@ jobs:
 
       - name: Upload unit test report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unit-test-reports
           path: app/build/reports/tests/testDebugUnitTest/

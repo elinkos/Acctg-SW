@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Work
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.data.db.AccountType
+import java.util.concurrent.ConcurrentHashMap
 
 object CategoryIconMapper {
     val availableIcons: List<Pair<String, ImageVector>> = listOf(
@@ -116,10 +117,17 @@ object CategoryIconMapper {
         "#EF4444", "#15803D", "#0D9488", "#64748B",
     )
 
+    private val colorCache = ConcurrentHashMap<String, Color>()
+
     fun parseColor(hex: String?, fallback: Color): Color {
         if (hex.isNullOrBlank()) return fallback
+        colorCache[hex]?.let { return it }
         return runCatching {
-            Color(android.graphics.Color.parseColor(hex))
+            val parsed = Color(android.graphics.Color.parseColor(hex))
+            if (colorCache.size < 64) {
+                colorCache[hex] = parsed
+            }
+            parsed
         }.getOrDefault(fallback)
     }
 }

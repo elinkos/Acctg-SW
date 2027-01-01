@@ -63,6 +63,7 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -507,9 +508,19 @@ fun TransactionsScreen(
             } else {
                 displayedGroupedByDay.forEach { (dayKey, dayTxs) ->
                     item(key = dayKey) {
-                        val dayExpense = (dayTxs.filter { it.type == TxType.EXPENSE }.sumOf { it.amount } -
-                            dayTxs.filter { it.type == TxType.REFUND }.sumOf { it.amount }).coerceAtLeast(0L)
-                        val dayIncome = dayTxs.filter { it.type == TxType.INCOME }.sumOf { it.amount }
+                        val (dayExpense, dayIncome) = remember(dayTxs) {
+                            var exp = 0L
+                            var ref = 0L
+                            var inc = 0L
+                            for (t in dayTxs) {
+                                when (t.type) {
+                                    TxType.EXPENSE -> exp += t.amount
+                                    TxType.REFUND -> ref += t.amount
+                                    TxType.INCOME -> inc += t.amount
+                                }
+                            }
+                            (exp - ref).coerceAtLeast(0L) to inc
+                        }
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surface,
@@ -548,7 +559,7 @@ fun TransactionsScreen(
                                 }
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
                                 dayTxs.forEachIndexed { idx, tx ->
-                                    androidx.compose.runtime.key(tx.id) {
+                                    key(tx.id) {
                                     if (selectionMode) {
                                         TransactionItemRow(
                                             tx = tx,
@@ -563,21 +574,20 @@ fun TransactionsScreen(
                                             onLongClick = null,
                                         )
                                     } else {
-                                        val dismissState = rememberSwipeToDismissBoxState(
-                                            confirmValueChange = { value ->
-                                                when (value) {
-                                                    SwipeToDismissBoxValue.EndToStart -> {
-                                                        onDeleteTransaction(tx.id)
-                                                        true
-                                                    }
-                                                    SwipeToDismissBoxValue.StartToEnd -> {
-                                                        onEditTransaction(tx.id)
-                                                        false
-                                                    }
-                                                    SwipeToDismissBoxValue.Settled -> false
+                                        val dismissState = rememberSwipeToDismissBoxState()
+                                        LaunchedEffect(dismissState.currentValue) {
+                                            when (dismissState.currentValue) {
+                                                SwipeToDismissBoxValue.EndToStart -> {
+                                                    onDeleteTransaction(tx.id)
+                                                    dismissState.snapTo(SwipeToDismissBoxValue.Settled)
                                                 }
-                                            },
-                                        )
+                                                SwipeToDismissBoxValue.StartToEnd -> {
+                                                    onEditTransaction(tx.id)
+                                                    dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+                                                }
+                                                SwipeToDismissBoxValue.Settled -> Unit
+                                            }
+                                        }
                                         SwipeToDismissBox(
                                             state = dismissState,
                                             backgroundContent = {

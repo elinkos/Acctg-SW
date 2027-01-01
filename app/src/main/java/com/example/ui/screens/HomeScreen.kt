@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -55,13 +56,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.DateTimeUtil
 import com.example.core.MoneyUtil
@@ -103,7 +102,6 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val ledgerColors = LocalLedgerColors.current
-    val previewHero = if (LocalInspectionMode.current) painterResource(R.drawable.img_wallet_hero) else null
     val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
     val activeGoals = remember(savingsGoals) {
         savingsGoals.filter { !it.completed && it.savedAmount < it.targetAmount }.take(2)
@@ -166,11 +164,9 @@ fun HomeScreen(
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
-                    AsyncImage(
-                        model = R.drawable.img_wallet_hero,
+                    Image(
+                        painter = painterResource(R.drawable.img_wallet_hero),
                         contentDescription = null,
-                        placeholder = previewHero,
-                        error = previewHero,
                         modifier = Modifier.matchParentSize(),
                         contentScale = ContentScale.Crop,
                     )

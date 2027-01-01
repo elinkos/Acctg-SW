@@ -11,6 +11,9 @@ import java.util.Locale
  */
 object MoneyUtil {
     private val currencySymbols = DecimalFormatSymbols(Locale.US)
+    private val groupingFormatTl: ThreadLocal<DecimalFormat> = object : ThreadLocal<DecimalFormat>() {
+        override fun initialValue(): DecimalFormat = DecimalFormat("#,##0", currencySymbols)
+    }
 
     fun formatCents(
         cents: Long,
@@ -23,7 +26,7 @@ object MoneyUtil {
         val yuan = absCents / 100
         val fen = absCents % 100
         val yuanStr = if (withGrouping) {
-            DecimalFormat("#,##0", currencySymbols).format(yuan)
+            groupingFormatTl.get()!!.format(yuan)
         } else {
             yuan.toString()
         }

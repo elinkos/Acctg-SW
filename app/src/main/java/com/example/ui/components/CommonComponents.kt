@@ -44,14 +44,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.DateTimeUtil
 import com.example.core.MoneyUtil
@@ -207,10 +205,6 @@ fun EmptyLedgerCard(
     onAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val previewPainter = if (LocalInspectionMode.current) {
-        painterResource(R.drawable.img_empty_ledger)
-    } else null
-
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -222,11 +216,9 @@ fun EmptyLedgerCard(
             modifier = Modifier.padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            AsyncImage(
-                model = R.drawable.img_empty_ledger,
+            androidx.compose.foundation.Image(
+                painter = painterResource(R.drawable.img_empty_ledger),
                 contentDescription = title,
-                placeholder = previewPainter,
-                error = previewPainter,
                 modifier = Modifier
                     .width(180.dp)
                     .aspectRatio(4f / 3f)

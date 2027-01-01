@@ -434,7 +434,7 @@ class BackupService(
         val timeRaw = col("付款时间", "交易时间", "交易创建时间")
         val occurredAtUtc = DateTimeUtil.formatUtcIso(DateTimeUtil.parseUtcIsoToMillis(timeRaw))
         val accountRaw = col("支付方式", "收/付款方式")
-            .replace(Regex("""\([^)]*\)"""), "")
+            .replace(PAREN_SUFFIX_REGEX, "")
             .trim()
         val accountName = accountRaw.takeIf { it.isNotBlank() && it != "/" } ?: defaultAccount
 
@@ -695,6 +695,8 @@ class BackupService(
     }
 
     companion object {
+        private val PAREN_SUFFIX_REGEX = Regex("""\([^)]*\)""")
+
         fun decodeCsvBytes(bytes: ByteArray): String {
             if (bytes.size >= 3 &&
                 bytes[0] == 0xEF.toByte() &&
