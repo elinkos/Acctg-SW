@@ -2,10 +2,16 @@ package com.example
 
 import com.example.autocapture.BillParserEngine
 import com.example.autocapture.ParseOutcome
+import com.example.core.AccountingEngine
 import com.example.core.DateTimeUtil
 import com.example.core.MoneyUtil
 import com.example.core.SecurityUtil
 import com.example.core.UuidV7
+import com.example.data.db.AccountEntity
+import com.example.data.db.AccountType
+import com.example.data.db.PaymentChannel
+import com.example.data.db.TransactionEntity
+import com.example.data.db.TxType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -121,5 +127,56 @@ class LedgerCoreUnitTest {
 
         val days = DateTimeUtil.daysUntilDayOfMonth(15)
         assertTrue(days in 0..31)
+    }
+
+    @Test
+    fun `accounting engine preserves all double entry identities including cross period refunds and bound card channel`() {
+        val now = "2026-03-01T00:00:00.000Z"
+        val debit = AccountEntity("debit", "招行储蓄卡", AccountType.DEBIT_CARD, 100_000L, includeInAssets = true, createdAt = now, updatedAt = now)
+        val credit = AccountEntity("credit", "招行信用卡", AccountType.CREDIT_CARD, -20_000L, includeInAssets = true, createdAt = now, updatedAt = now)
+        val wallet = AccountEntity("wallet", "微信钱包", AccountType.EWALLET, 0L, includeInAssets = true, createdAt = now, updatedAt = now)
+        val ext = AccountEntity("ext", "借出代管账户", AccountType.OTHER, 0L, includeInAssets = false, createdAt = now, updatedAt = now)
+
+        val txs = listOf(
+            // Prior month expense of 500.00 via WeChat bound to debit card
+            TransactionEntity("t0", TxType.EXPENSE, 50_000L, "debit", null, "cat-shop", "2026-02-15T10:00:00.000Z", "京东", null, paymentChannel = PaymentChannel.WECHAT_PAY, createdAt = now, updatedAt = now),
+            // Current month income 1000.00
+            TransactionEntity("t1", TxType.INCOME, 100_000L, "debit", null, "cat-sal", "2026-03-05T10:00:00.000Z", "公司", null, createdAt = now, updatedAt = now),
+            // Current month expense 200.00 via WeChat bound to debit card (wallet stays 0!)
+            TransactionEntity("t2", TxType.EXPENSE, 20_000L, "debit", null, "cat-food", "2026-03-08T10:00:00.000Z", "星巴克", null, paymentChannel = PaymentChannel.WECHAT_PAY, createdAt = now, updatedAt = now),
+            // Cross-period refund of 500.00 back to debit -> makes net expense NEGATIVE (-300.00)!
+            TransactionEntity("t3", TxType.REFUND, 50_000L, "debit", null, "cat-shop", "2026-03-10T10:00:00.000Z", "京东", null, paymentChannel = PaymentChannel.WECHAT_PAY, refundedTxId = "t0", createdAt = now, updatedAt = now),
+            // Internal credit card repayment 200.00 from debit -> credit (no P&L impact)
+            TransactionEntity("t4", TxType.TRANSFER, 20_000L, "debit", "credit", null, "2026-03-12T10:00:00.000Z", null, "还款", createdAt = now, updatedAt = now),
+            // External transfer 100.00 out to excluded account
+            TransactionEntity("t5", TxType.TRANSFER, 10_000L, "debit", "ext", null, "2026-03-15T10:00:00.000Z", null, "转出", createdAt = now, updatedAt = now),
+        )
+
+        val report = AccountingEngine.buildPeriodReport(
+            accounts = listOf(debit, credit, wallet, ext),
+            allTransactions = txs,
+            periodStartUtc = "2026-03-01T00:00:00.000Z",
+            periodEndUtc = "2026-03-31T23:59:59.999Z",
+            prevStartUtc = "2026-02-01T00:00:00.000Z",
+            prevEndUtc = "2026-02-28T23:59:59.999Z",
+        )
+
+        // Unclamped net expense: 200 - 500 = -300.00
+        assertEquals(100_000L, report.incomeStatement.grossIncome)
+        assertEquals(-30_000L, report.incomeStatement.netExpense)
+        assertEquals(130_000L, report.incomeStatement.netIncome)
+        assertEquals(50_000L, report.incomeStatement.prevNetExpense)
+
+        // All accounting identities MUST balance to zero
+        assertEquals(0L, report.balanceSheet.equityIdentityDiff)
+        assertEquals(0L, report.cashFlow.reconciliationDiff)
+        assertTrue(report.trialBalance.isBalanced)
+        assertEquals(report.trialBalance.totalDebits, report.trialBalance.totalCredits)
+
+        // WeChat wallet balance MUST remain 0 (bound-card payment debited the card, not wallet!)
+        val walletRow = report.trialBalance.accountRows.first { it.account.id == "wallet" }
+        assertEquals(0L, walletRow.closingBalance)
+        assertEquals(20_000L, report.cashFlow.internalTransferVolume)
+        assertEquals(-10_000L, report.cashFlow.externalTransferNet)
     }
 }

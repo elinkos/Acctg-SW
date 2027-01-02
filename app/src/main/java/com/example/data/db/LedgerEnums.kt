@@ -75,3 +75,48 @@ object RecurringRuleType {
         else -> "每月"
     }
 }
+
+/**
+ * Pass-through payment rail / method (distinct from the funding Account / Balance Sheet subject).
+ * Example: WeChat Pay bound to a CMB bank card -> account = CMB Card, paymentChannel = WECHAT_PAY.
+ */
+object PaymentChannel {
+    const val WECHAT_PAY = "wechat_pay"
+    const val ALIPAY = "alipay"
+    const val UNIONPAY = "unionpay"
+    const val BANK_DIRECT = "bank_direct"
+    const val CASH = "cash"
+    const val AUTO_DEBIT = "auto_debit"
+    const val OTHER = "other"
+
+    val selectableValues: List<String> = listOf(
+        WECHAT_PAY,
+        ALIPAY,
+        UNIONPAY,
+        BANK_DIRECT,
+        CASH,
+        AUTO_DEBIT,
+        OTHER,
+    )
+
+    fun displayName(channel: String?): String = when (channel) {
+        WECHAT_PAY -> "微信支付"
+        ALIPAY -> "支付宝"
+        UNIONPAY -> "云闪付"
+        BANK_DIRECT -> "银行直付"
+        CASH -> "现金"
+        AUTO_DEBIT -> "自动扣款"
+        OTHER -> "其他"
+        else -> "未指定"
+    }
+
+    fun inferFromTextOrPackage(text: String, packageName: String? = null): String? = when {
+        packageName == "com.tencent.mm" || text.contains("微信") -> WECHAT_PAY
+        packageName == "com.eg.android.AlipayGphone" || text.contains("支付宝") || text.contains("花呗") -> ALIPAY
+        packageName == "com.unionpay" || text.contains("云闪付") -> UNIONPAY
+        packageName in setOf("com.icbc", "cmb.pb", "com.chinamworld.main", "com.android.bankabc", "com.boc") ||
+            text.contains("尾号") || text.contains("刷卡") || text.contains("银行") -> BANK_DIRECT
+        text.contains("自动扣款") || text.contains("代扣") -> AUTO_DEBIT
+        else -> null
+    }
+}

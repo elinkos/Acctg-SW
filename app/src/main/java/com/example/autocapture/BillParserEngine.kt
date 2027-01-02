@@ -5,6 +5,7 @@ import com.example.core.MoneyUtil
 import com.example.core.UuidV7
 import com.example.data.db.CandidateBillEntity
 import com.example.data.db.CandidateStatus
+import com.example.data.db.PaymentChannel
 import com.example.data.db.TxType
 import java.util.concurrent.ConcurrentHashMap
 
@@ -17,6 +18,7 @@ sealed interface ParseOutcome {
         val amountCents: Long,
         val merchant: String?,
         val accountHint: String?,
+        val paymentChannel: String? = null,
         val confidence: Float,
     ) : ParseOutcome
 
@@ -108,6 +110,7 @@ object BillParserEngine {
                     }
 
                     val accountHint = detectAccountHint(text, packageName) ?: rule.defaultAccountHint
+                    val paymentChannel = PaymentChannel.inferFromTextOrPackage(text, packageName)
                     val confidence = (rule.baseConfidence + if (merchant != null) 0.05f else 0f).coerceAtMost(0.99f)
 
                     return ParseOutcome.Parsed(
@@ -117,6 +120,7 @@ object BillParserEngine {
                         amountCents = cents,
                         merchant = merchant,
                         accountHint = accountHint,
+                        paymentChannel = paymentChannel,
                         confidence = confidence,
                     )
                 }
@@ -143,6 +147,7 @@ object BillParserEngine {
                 amountCents = fallbackAmount,
                 merchant = null,
                 accountHint = detectAccountHint(text, packageName),
+                paymentChannel = PaymentChannel.inferFromTextOrPackage(text, packageName),
                 confidence = 0.55f,
             )
         }
@@ -191,6 +196,7 @@ object BillParserEngine {
                 parsedAmount = outcome.amountCents,
                 parsedMerchant = outcome.merchant,
                 parsedAccountHint = outcome.accountHint,
+                paymentChannel = outcome.paymentChannel,
                 parsedTime = nowIso,
                 confidence = outcome.confidence,
                 status = CandidateStatus.PENDING,

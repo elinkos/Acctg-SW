@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -84,6 +83,7 @@ import com.example.core.DateTimeUtil
 import com.example.core.MoneyUtil
 import com.example.data.db.AccountEntity
 import com.example.data.db.CategoryEntity
+import com.example.data.db.PaymentChannel
 import com.example.data.db.TagEntity
 import com.example.data.db.TransactionEntity
 import com.example.data.db.TransactionTagEntity
@@ -124,6 +124,7 @@ fun TransactionsScreen(
     onBatchAddTag: (List<String>, String) -> Unit = { _, _ -> },
     onBatchDeleteTransactions: (List<String>) -> Unit = { _ -> },
     onExportFilteredCsv: (suspend () -> String)? = null,
+    onSelectionModeChange: (Boolean) -> Unit = {},
     onAddTransactionClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -160,6 +161,9 @@ fun TransactionsScreen(
 
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(selectionMode) {
+        onSelectionModeChange(selectionMode)
+    }
     var showBatchCategoryDialog by remember { mutableStateOf(false) }
     var showBatchTagDialog by remember { mutableStateOf(false) }
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
@@ -177,7 +181,7 @@ fun TransactionsScreen(
     val totalExpense = remember(transactions) {
         val gross = transactions.filter { it.type == TxType.EXPENSE }.sumOf { it.amount }
         val refund = transactions.filter { it.type == TxType.REFUND }.sumOf { it.amount }
-        (gross - refund).coerceAtLeast(0L)
+        gross - refund
     }
 
     Column(
@@ -519,7 +523,7 @@ fun TransactionsScreen(
                                     TxType.INCOME -> inc += t.amount
                                 }
                             }
-                            (exp - ref).coerceAtLeast(0L) to inc
+                            (exp - ref) to inc
                         }
                         Surface(
                             shape = RoundedCornerShape(18.dp),
@@ -670,7 +674,6 @@ fun TransactionsScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
                     .testTag("batch_action_bar"),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 tonalElevation = 6.dp,
@@ -809,6 +812,22 @@ fun TransactionsScreen(
                     }
                 }
 
+                Text("按支付方式（渠道）", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PaymentChannel.selectableValues.forEach { ch ->
+                        FilterChip(
+                            selected = filter.paymentChannel == ch,
+                            onClick = {
+                                onUpdateFilter { it.copy(paymentChannel = if (it.paymentChannel == ch) null else ch) }
+                            },
+                            label = { Text(PaymentChannel.displayName(ch)) },
+                        )
+                    }
+                }
+
                 Text("按来源", style = MaterialTheme.typography.labelLarge)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -868,6 +887,9 @@ fun TransactionsScreen(
                         Text("转出：${acc?.name ?: "-"} → 转入：${toAcc?.name ?: "-"}")
                     } else {
                         Text("账户：${acc?.name ?: "-"}")
+                        if (!tx.paymentChannel.isNullOrBlank()) {
+                            Text("支付方式：${PaymentChannel.displayName(tx.paymentChannel)}")
+                        }
                     }
                     if (!tx.merchant.isNullOrBlank()) Text("商家：${tx.merchant}")
                     if (!tx.note.isNullOrBlank()) Text("备注：${tx.note}")
@@ -1020,7 +1042,7 @@ fun TransactionsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "将自动生成一笔 ${MoneyUtil.formatCents(tx.amount, currencySymbol)} 的「报销退款」收入，并清除原账单的「可报销」待结算标签。",
+                        "将按标准会计费用冲减原则，自动生成一笔 ${MoneyUtil.formatCents(tx.amount, currencySymbol)} 的「报销冲抵」退款记录（关联原支出分类，不虚增收入与支出），并清除「可报销」待结算标签。",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text("选择收款账户", style = MaterialTheme.typography.labelLarge)

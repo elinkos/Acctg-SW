@@ -55,6 +55,7 @@ import com.example.core.DateTimeUtil
 import com.example.core.MoneyUtil
 import com.example.data.db.AccountEntity
 import com.example.data.db.CategoryEntity
+import com.example.data.db.PaymentChannel
 import com.example.data.db.TransactionEntity
 import com.example.data.db.TxSource
 import com.example.data.db.TxType
@@ -109,6 +110,11 @@ fun TransactionItemRow(
         if (tx.type != TxType.TRANSFER) {
             append(" · ")
             append(account?.name ?: "未知账户")
+            if (!tx.paymentChannel.isNullOrBlank()) {
+                append(" (")
+                append(PaymentChannel.displayName(tx.paymentChannel))
+                append(")")
+            }
         }
         if (tx.source != TxSource.MANUAL) {
             append(" · ")

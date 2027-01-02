@@ -310,6 +310,6 @@ object DefaultSeedData {
         updatedAt = nowIso,
     )
 
-    const val SCHEMA_VERSION = 3
+    const val SCHEMA_VERSION = 4
     const val PROTOCOL_VERSION = 1
 }

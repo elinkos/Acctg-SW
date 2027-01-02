@@ -57,6 +57,7 @@ import com.example.MainActivity
 import com.example.core.DateTimeUtil
 import com.example.core.MoneyUtil
 import com.example.core.NotificationHelper
+import com.example.data.db.PaymentChannel
 import com.example.data.db.TxSource
 import com.example.data.db.TxType
 import com.example.ui.components.CalculatorKeypad
@@ -134,6 +135,7 @@ private fun QuickEntrySheet(
     var selectedAccountId by remember { mutableStateOf("") }
     var selectedToAccountId by remember { mutableStateOf<String?>(null) }
     var selectedCategoryId by remember { mutableStateOf<String?>(null) }
+    var selectedPaymentChannel by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(activeAccounts, categories, prefs) {
         if (selectedAccountId.isBlank() && activeAccounts.isNotEmpty()) {
@@ -179,6 +181,7 @@ private fun QuickEntrySheet(
                 merchant = null,
                 note = null,
                 source = TxSource.MANUAL,
+                paymentChannel = if (txType == TxType.TRANSFER) null else selectedPaymentChannel,
             )
             val msg = "已记一笔 ${MoneyUtil.formatCents(cents, prefs.currencySymbol)}"
             if (andAnother) {
@@ -335,6 +338,21 @@ private fun QuickEntrySheet(
                                 onClick = { selectedAccountId = acc.id },
                                 label = { Text(acc.name) },
                             )
+                        }
+                    }
+
+                    if (txType != TxType.TRANSFER) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            PaymentChannel.selectableValues.forEach { ch ->
+                                FilterChip(
+                                    selected = selectedPaymentChannel == ch,
+                                    onClick = { selectedPaymentChannel = if (selectedPaymentChannel == ch) null else ch },
+                                    label = { Text(PaymentChannel.displayName(ch)) },
+                                )
+                            }
                         }
                     }
 

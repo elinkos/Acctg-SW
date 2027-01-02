@@ -9,7 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -300,6 +300,13 @@ fun LedgerAppShell(
     val currentRoute = backStackEntry?.destination?.route
     val topLevelRoutes = setOf(Routes.HOME, Routes.TRANSACTIONS, Routes.STATS, Routes.MINE)
     val isTopLevel = currentRoute in topLevelRoutes
+    var hideMainFab by remember { mutableStateOf(false) }
+
+    LaunchedEffect(currentRoute) {
+        if (currentRoute != Routes.TRANSACTIONS) {
+            hideMainFab = false
+        }
+    }
 
     fun navigateTopLevel(route: String) {
         navController.navigate(route) {
@@ -314,7 +321,6 @@ fun LedgerAppShell(
 
         Scaffold(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 if (isTopLevel && !useRail) {
                     BottomNavBar(
@@ -325,7 +331,7 @@ fun LedgerAppShell(
                 }
             },
             floatingActionButton = {
-                if (isTopLevel) {
+                if (isTopLevel && !hideMainFab) {
                     ExtendedFloatingActionButton(
                         onClick = { navController.navigate(Routes.ADD_EDIT_TX) },
                         icon = { Icon(Icons.Rounded.Add, contentDescription = "记一笔") },
@@ -340,7 +346,8 @@ fun LedgerAppShell(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding),
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding),
             ) {
                 if (isTopLevel && useRail) {
                     SideNavRail(
@@ -378,6 +385,7 @@ fun LedgerAppShell(
                     merchantRules = merchantRules,
                     parsingRuleSet = parsingRuleSet,
                     onSuppressNextLock = onSuppressNextLock,
+                    onSelectionModeChange = { hideMainFab = it },
                     onShowUndoSaved = { savedId ->
                         scope.launch {
                             val res = snackbarHostState.showSnackbar(
@@ -552,6 +560,7 @@ private fun LedgerNavHost(
     merchantRules: List<com.example.data.db.MerchantRuleEntity>,
     parsingRuleSet: com.example.autocapture.ParsingRuleSet,
     onSuppressNextLock: () -> Unit,
+    onSelectionModeChange: (Boolean) -> Unit,
     onShowUndoSaved: (String) -> Unit,
     onShowUndoDeleted: () -> Unit,
     onShowMessage: (String) -> Unit,
@@ -627,6 +636,7 @@ private fun LedgerNavHost(
                 onBatchAddTag = { ids, tagId -> viewModel.batchAddTag(ids, tagId) },
                 onBatchDeleteTransactions = { ids -> viewModel.batchDeleteTransactions(ids) },
                 onExportFilteredCsv = viewModel::exportFilteredCsvString,
+                onSelectionModeChange = onSelectionModeChange,
                 onAddTransactionClick = { navController.navigate(Routes.ADD_EDIT_TX) },
             )
         }

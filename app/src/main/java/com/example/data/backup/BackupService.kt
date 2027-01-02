@@ -9,6 +9,7 @@ import com.example.data.db.AccountType
 import com.example.data.db.CategoryEntity
 import com.example.data.db.DefaultSeedData
 import com.example.data.db.LedgerDatabase
+import com.example.data.db.PaymentChannel
 import com.example.data.db.TagEntity
 import com.example.data.db.TransactionEntity
 import com.example.data.db.TransactionTagEntity
@@ -221,7 +222,7 @@ class BackupService(
 
         val sb = StringBuilder()
         sb.append('\uFEFF') // UTF-8 BOM for Excel compatibility
-        sb.appendLine("ID,类型,金额(元),账户,转入账户,分类,时间(本地),时间(UTC),商家,标签,备注,来源")
+        sb.appendLine("ID,类型,金额(元),账户,转入账户,分类,时间(本地),时间(UTC),商家,标签,备注,来源,支付方式")
 
         for (tx in txs) {
             val typeLabel = when (tx.type) {
@@ -252,6 +253,7 @@ class BackupService(
                 tagNames to true,
                 (tx.note ?: "") to true,
                 TxSource.displayName(tx.source) to true,
+                (tx.paymentChannel?.let { PaymentChannel.displayName(it) } ?: "") to true,
             ).joinToString(",") { (value, sanitize) -> escapeCsv(value, sanitizeFormula = sanitize) }
             sb.appendLine(row)
         }
@@ -374,6 +376,18 @@ class BackupService(
         val merchant = col("商家").takeIf { it.isNotBlank() }
         val tags = col("标签").split("|").map { it.trim() }.filter { it.isNotEmpty() }
         val note = col("备注").takeIf { it.isNotBlank() }
+        val rawChannel = col("支付方式").takeIf { it.isNotBlank() }
+        val paymentChannel = rawChannel?.let { ch ->
+            when {
+                ch.equals(PaymentChannel.WECHAT_PAY, true) || ch.contains("微信") -> PaymentChannel.WECHAT_PAY
+                ch.equals(PaymentChannel.ALIPAY, true) || ch.contains("支付宝") -> PaymentChannel.ALIPAY
+                ch.equals(PaymentChannel.UNIONPAY, true) || ch.contains("云闪付") -> PaymentChannel.UNIONPAY
+                ch.equals(PaymentChannel.BANK_DIRECT, true) || ch.contains("银行") || ch.contains("刷卡") -> PaymentChannel.BANK_DIRECT
+                ch.equals(PaymentChannel.CASH, true) || ch.contains("现金") -> PaymentChannel.CASH
+                ch.equals(PaymentChannel.AUTO_DEBIT, true) || ch.contains("自动") || ch.contains("代扣") -> PaymentChannel.AUTO_DEBIT
+                else -> PaymentChannel.OTHER
+            }
+        }
 
         return ParsedCsvRow(
             rowNumber = rowNumber,
@@ -386,6 +400,7 @@ class BackupService(
             merchant = merchant,
             tags = tags,
             note = note,
+            paymentChannel = paymentChannel,
         )
     }
 
@@ -436,7 +451,14 @@ class BackupService(
         val accountRaw = col("支付方式", "收/付款方式")
             .replace(PAREN_SUFFIX_REGEX, "")
             .trim()
-        val accountName = accountRaw.takeIf { it.isNotBlank() && it != "/" } ?: defaultAccount
+        val isWeChat = defaultAccount == "微信钱包"
+        val paymentChannel = if (isWeChat) PaymentChannel.WECHAT_PAY else PaymentChannel.ALIPAY
+        val accountName = when {
+            accountRaw.isBlank() || accountRaw == "/" -> defaultAccount
+            isWeChat && (accountRaw == "零钱" || accountRaw == "零钱通" || accountRaw.contains("微信")) -> "微信钱包"
+            !isWeChat && (accountRaw == "余额" || accountRaw == "余额宝" || accountRaw == "支付宝" || accountRaw == "账户余额") -> "支付宝"
+            else -> accountRaw // Bank card / credit card / Huabei bound through WeChat/Alipay!
+        }
 
         val mappedCategory = mapImportedCategory(
             type = type,
@@ -456,6 +478,7 @@ class BackupService(
             merchant = merchant,
             tags = emptyList(),
             note = note,
+            paymentChannel = paymentChannel,
         )
     }
 
@@ -606,6 +629,7 @@ class BackupService(
                     merchant = row.merchant,
                     note = row.note,
                     source = TxSource.IMPORT_CSV,
+                    paymentChannel = row.paymentChannel,
                     createdAt = now,
                     updatedAt = now,
                 )

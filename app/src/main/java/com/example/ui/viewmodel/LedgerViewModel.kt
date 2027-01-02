@@ -66,6 +66,7 @@ data class TransactionFilterState(
     val categoryId: String? = null,
     val tagId: String? = null,
     val source: String? = null,
+    val paymentChannel: String? = null,
     val sortByAmountDesc: Boolean = false,
 )
 
@@ -198,13 +199,19 @@ class LedgerViewModel(
         val income = monthTxs.filter { it.type == TxType.INCOME }.sumOf { it.amount }
         val grossExpense = monthTxs.filter { it.type == TxType.EXPENSE }.sumOf { it.amount }
         val refunds = monthTxs.filter { it.type == TxType.REFUND }.sumOf { it.amount }
-        val expense = (grossExpense - refunds).coerceAtLeast(0L)
+        // Standard accounting: do NOT clamp net expense to 0; cross-period refunds keep Net Worth identity exact.
+        val expense = grossExpense - refunds
 
         var totalAssets = 0L
         var totalLiabilities = 0L
         accounts.filter { !it.account.archived && it.account.includeInAssets }.forEach { ab ->
-            if (ab.currentBalance >= 0) totalAssets += ab.currentBalance
-            else totalLiabilities += kotlin.math.abs(ab.currentBalance)
+            if (ab.account.type == com.example.data.db.AccountType.CREDIT_CARD) {
+                totalLiabilities -= ab.currentBalance
+            } else if (ab.currentBalance >= 0) {
+                totalAssets += ab.currentBalance
+            } else {
+                totalLiabilities += kotlin.math.abs(ab.currentBalance)
+            }
         }
 
         val nowMs = System.currentTimeMillis()
@@ -316,6 +323,7 @@ class LedgerViewModel(
             }
             if (txIdsWithTag != null && tx.id !in txIdsWithTag) return@filter false
             if (filter.source != null && tx.source != filter.source) return@filter false
+            if (filter.paymentChannel != null && tx.paymentChannel != filter.paymentChannel) return@filter false
             if (q.isNotEmpty()) {
                 val merchantMatch = tx.merchant?.lowercase()?.contains(q) == true
                 val noteMatch = tx.note?.lowercase()?.contains(q) == true
@@ -379,6 +387,7 @@ class LedgerViewModel(
         merchant: String?,
         note: String?,
         source: String,
+        paymentChannel: String? = null,
         candidateId: String?,
         tagIds: List<String>,
         attachments: List<AttachmentEntity>,
@@ -394,6 +403,7 @@ class LedgerViewModel(
             merchant = merchant,
             note = note,
             source = source,
+            paymentChannel = paymentChannel,
             candidateId = candidateId,
             tagIds = tagIds,
             attachments = attachments,

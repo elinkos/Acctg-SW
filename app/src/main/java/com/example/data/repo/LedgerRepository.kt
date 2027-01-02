@@ -212,6 +212,7 @@ class LedgerRepository(
         merchant: String?,
         note: String?,
         source: String = TxSource.MANUAL,
+        paymentChannel: String? = null,
         candidateId: String? = null,
         refundedTxId: String? = null,
         tagIds: List<String> = emptyList(),
@@ -234,6 +235,7 @@ class LedgerRepository(
             merchant = cleanMerchant,
             note = cleanNote,
             source = existing?.source ?: source,
+            paymentChannel = paymentChannel ?: existing?.paymentChannel,
             candidateId = existing?.candidateId ?: candidateId,
             refundedTxId = existing?.refundedTxId ?: refundedTxId,
             createdAt = existing?.createdAt ?: now,
@@ -300,6 +302,7 @@ class LedgerRepository(
             merchant = originalTx.merchant,
             note = cleanNote,
             source = TxSource.MANUAL,
+            paymentChannel = originalTx.paymentChannel,
             refundedTxId = originalTx.id,
         )
     }
@@ -611,6 +614,7 @@ class LedgerRepository(
             merchant = merchant,
             note = note,
             source = candidate.source,
+            paymentChannel = candidate.paymentChannel,
             candidateId = candidate.id,
         )
         candidateDao.upsert(
@@ -745,19 +749,19 @@ class LedgerRepository(
 
     suspend fun markReimbursed(expenseTx: TransactionEntity, receiveAccountId: String): String {
         val now = DateTimeUtil.nowUtcIso()
-        val allCats = categoryDao.observeActive().first()
-        val refundCat = allCats.firstOrNull { it.type == TxType.INCOME && it.name.contains("报销") }
-            ?: allCats.firstOrNull { it.type == TxType.INCOME }
-        val incomeTxId = saveTransaction(
-            type = TxType.INCOME,
+        // Standard accounting: reimbursement offsets the original expense rather than inflating Income & Expense.
+        val offsetTxId = saveTransaction(
+            type = TxType.REFUND,
             amountCents = expenseTx.amount,
             accountId = receiveAccountId,
             toAccountId = null,
-            categoryId = refundCat?.id,
+            categoryId = expenseTx.categoryId,
             occurredAtUtc = now,
-            merchant = expenseTx.merchant ?: "报销入账",
+            merchant = expenseTx.merchant ?: "报销冲抵",
             note = "报销冲抵：${expenseTx.note ?: expenseTx.merchant ?: "消费"}",
             source = TxSource.MANUAL,
+            paymentChannel = expenseTx.paymentChannel,
+            refundedTxId = expenseTx.id,
         )
         // Remove '可报销' tag from original expense so it's no longer pending
         val allTags = tagDao.observeActive().first()
@@ -773,7 +777,7 @@ class LedgerRepository(
                 )
             }
         }
-        return incomeTxId
+        return offsetTxId
     }
 
     suspend fun upsertMerchantRule(rule: MerchantRuleEntity) {

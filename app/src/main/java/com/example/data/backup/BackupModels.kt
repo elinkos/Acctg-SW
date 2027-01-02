@@ -69,6 +69,7 @@ data class ParsedCsvRow(
     val merchant: String?,
     val tags: List<String>,
     val note: String?,
+    val paymentChannel: String? = null,
 )
 
 data class CsvRowError(

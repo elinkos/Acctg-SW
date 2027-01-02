@@ -76,6 +76,7 @@ data class TransactionEntity(
     val merchant: String? = null,
     val note: String? = null,
     val source: String = TxSource.MANUAL,
+    @ColumnInfo(name = "payment_channel") val paymentChannel: String? = null,
     @ColumnInfo(name = "candidate_id") val candidateId: String? = null,
     @ColumnInfo(name = "refunded_tx_id") val refundedTxId: String? = null,
     @ColumnInfo(name = "created_at") val createdAt: String,
@@ -164,6 +165,7 @@ data class CandidateBillEntity(
     @ColumnInfo(name = "parsed_amount") val parsedAmount: Long? = null,
     @ColumnInfo(name = "parsed_merchant") val parsedMerchant: String? = null,
     @ColumnInfo(name = "parsed_account_hint") val parsedAccountHint: String? = null,
+    @ColumnInfo(name = "payment_channel") val paymentChannel: String? = null,
     @ColumnInfo(name = "parsed_time") val parsedTime: String,
     val confidence: Float = 0f,
     val status: String = CandidateStatus.PENDING, // CandidateStatus

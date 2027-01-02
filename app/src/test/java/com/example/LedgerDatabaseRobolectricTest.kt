@@ -19,6 +19,7 @@ import com.example.data.db.CandidateBillEntity
 import com.example.data.db.CandidateStatus
 import com.example.data.db.LedgerDatabase
 import com.example.data.db.MerchantRuleEntity
+import com.example.data.db.PaymentChannel
 import com.example.data.db.SavingsGoalEntity
 import com.example.data.db.SyncOpEntity
 import com.example.data.db.TxSource
@@ -229,7 +230,7 @@ class LedgerDatabaseRobolectricTest {
         val json = backupService.exportJson()
         repo.clearAllUserData()
         val preview = backupService.parseJsonPreview(json).getOrThrow()
-        assertEquals(3, preview.envelope.schema_version)
+        assertEquals(4, preview.envelope.schema_version)
         assertTrue(preview.envelope.quick_templates.isNotEmpty())
         backupService.applyJsonImport(preview.envelope, ImportConflictMode.OVERWRITE)
 
@@ -238,7 +239,7 @@ class LedgerDatabaseRobolectricTest {
     }
 
     @Test
-    fun `markReimbursed creates offsetting income transaction and clears reimbursable tag`() = runTest {
+    fun `markReimbursed creates offsetting refund transaction and clears reimbursable tag`() = runTest {
         repo.ensureInitialized()
         val acc = repo.accountsWithBalanceFlow.first().first().account
         val expCat = repo.categoriesFlow.first().first { it.type == TxType.EXPENSE }
@@ -258,11 +259,13 @@ class LedgerDatabaseRobolectricTest {
         assertTrue(repo.getTagIdsForTransaction(txId).contains(reimbTag.id))
 
         val expenseTx = repo.getTransactionById(txId)!!
-        val incomeId = repo.markReimbursed(expenseTx, acc.id)
-        val incomeTx = repo.getTransactionById(incomeId)
-        assertNotNull(incomeTx)
-        assertEquals(TxType.INCOME, incomeTx?.type)
-        assertEquals(12_800L, incomeTx?.amount)
+        val offsetId = repo.markReimbursed(expenseTx, acc.id)
+        val offsetTx = repo.getTransactionById(offsetId)
+        assertNotNull(offsetTx)
+        assertEquals(TxType.REFUND, offsetTx?.type)
+        assertEquals(txId, offsetTx?.refundedTxId)
+        assertEquals(expCat.id, offsetTx?.categoryId)
+        assertEquals(12_800L, offsetTx?.amount)
         assertTrue(!repo.getTagIdsForTransaction(txId).contains(reimbTag.id))
     }
 
@@ -405,7 +408,7 @@ class LedgerDatabaseRobolectricTest {
         val json = backupService.exportJson()
         repo.clearAllUserData()
         val preview = backupService.parseJsonPreview(json).getOrThrow()
-        assertEquals(3, preview.envelope.schema_version)
+        assertEquals(4, preview.envelope.schema_version)
         backupService.applyJsonImport(preview.envelope, ImportConflictMode.OVERWRITE)
 
         val restoredAcc = repo.accountsWithBalanceFlow.first().first { it.account.id == creditAcc.id }.account
@@ -739,6 +742,30 @@ class LedgerDatabaseRobolectricTest {
         try {
             val sdb = helper.writableDatabase
             sdb.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `candidate_bills` (
+                    `id` TEXT NOT NULL,
+                    `raw_text` TEXT NOT NULL,
+                    `source` TEXT NOT NULL,
+                    `source_package` TEXT,
+                    `parsed_type` TEXT NOT NULL,
+                    `parsed_amount` INTEGER,
+                    `parsed_merchant` TEXT,
+                    `parsed_account_hint` TEXT,
+                    `parsed_time` TEXT NOT NULL,
+                    `confidence` REAL NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `transaction_id` TEXT,
+                    `device_id` TEXT NOT NULL,
+                    `fail_reason` TEXT,
+                    `created_at` TEXT NOT NULL,
+                    `updated_at` TEXT NOT NULL,
+                    `deleted_at` TEXT,
+                    PRIMARY KEY(`id`)
+                )
+                """.trimIndent(),
+            )
+            sdb.execSQL(
                 "INSERT INTO accounts VALUES ('acc-1', '微信钱包', 'ewallet', 50000, 'CNY', 1, 0, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL)",
             )
             sdb.execSQL(
@@ -747,6 +774,7 @@ class LedgerDatabaseRobolectricTest {
 
             LedgerDatabase.MIGRATION_1_2.migrate(sdb)
             LedgerDatabase.MIGRATION_2_3.migrate(sdb)
+            LedgerDatabase.MIGRATION_3_4.migrate(sdb)
 
             // Verify new tables exist and are queryable
             sdb.query("SELECT COUNT(*) FROM quick_templates").use { c ->
@@ -765,15 +793,37 @@ class LedgerDatabaseRobolectricTest {
                 assertTrue(c.isNull(1))
                 assertTrue(c.isNull(2))
             }
-            sdb.query("SELECT amount, refunded_tx_id FROM transactions WHERE id = 'tx-1'").use { c ->
+            sdb.query("SELECT amount, refunded_tx_id, payment_channel FROM transactions WHERE id = 'tx-1'").use { c ->
                 assertTrue(c.moveToFirst())
                 assertEquals(1200L, c.getLong(0))
                 assertTrue(c.isNull(1))
+                assertTrue(c.isNull(2))
+            }
+            sdb.query("SELECT COUNT(payment_channel) FROM candidate_bills").use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(0, c.getInt(0))
             }
         } finally {
             helper.close()
             context.deleteDatabase(dbName)
         }
+    }
+
+    @Test
+    fun `wechat csv separates bound bank card account from wechat_pay channel`() = runTest {
+        repo.ensureInitialized()
+        val wxCsv = """
+            微信支付账单明细
+            交易时间,交易类型,交易对方,商品,收/支,金额(元),支付方式,当前状态,交易单号,商户单号,备注
+            2026-03-15 12:30:00,商户消费,星巴克,拿铁,支出,¥32.00,招商银行储蓄卡(1234),支付成功,WX001,M001,/
+            2026-03-15 12:35:00,商户消费,便利店,矿泉水,支出,¥3.00,零钱,支付成功,WX002,M002,/
+        """.trimIndent()
+        val preview = backupService.parseCsvPreview(wxCsv)
+        assertEquals(2, preview.validRows.size)
+        assertEquals("招商银行储蓄卡", preview.validRows[0].accountName)
+        assertEquals(PaymentChannel.WECHAT_PAY, preview.validRows[0].paymentChannel)
+        assertEquals("微信钱包", preview.validRows[1].accountName)
+        assertEquals(PaymentChannel.WECHAT_PAY, preview.validRows[1].paymentChannel)
     }
 
     @Test

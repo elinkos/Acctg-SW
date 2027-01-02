@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -77,6 +77,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -92,6 +93,7 @@ import com.example.core.UuidV7
 import com.example.data.db.AccountEntity
 import com.example.data.db.AttachmentEntity
 import com.example.data.db.CategoryEntity
+import com.example.data.db.PaymentChannel
 import com.example.data.db.QuickTemplateEntity
 import com.example.data.db.TagEntity
 import com.example.data.db.TxSource
@@ -157,6 +159,7 @@ fun AddEditTransactionScreen(
     var selectedTagIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var attachments by remember { mutableStateOf<List<AttachmentEntity>>(emptyList()) }
     var txSource by remember { mutableStateOf(TxSource.MANUAL) }
+    var selectedPaymentChannel by remember { mutableStateOf<String?>(null) }
     var showKeypad by remember { mutableStateOf(true) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
@@ -182,6 +185,7 @@ fun AddEditTransactionScreen(
                 selectedTagIds = loaded.tagIds.toSet()
                 attachments = loaded.attachments
                 txSource = tx.source
+                selectedPaymentChannel = tx.paymentChannel
                 showMoreFields = merchant.isNotEmpty() || note.isNotEmpty() || selectedTagIds.isNotEmpty() || attachments.isNotEmpty()
             }
             initialized = true
@@ -194,6 +198,7 @@ fun AddEditTransactionScreen(
                 merchant = cand.parsedMerchant.orEmpty()
                 note = cand.rawText.take(60)
                 txSource = cand.source
+                selectedPaymentChannel = cand.paymentChannel
 
                 val rule = viewModel.suggestMerchantRule(cand.parsedMerchant)
                 selectedAccountId = rule?.accountId
@@ -321,6 +326,7 @@ fun AddEditTransactionScreen(
                 merchant = merchant,
                 note = note,
                 source = txSource,
+                paymentChannel = if (txType == TxType.TRANSFER) null else selectedPaymentChannel,
                 candidateId = candidateId,
                 tagIds = selectedTagIds.toList(),
                 attachments = attachments,
@@ -331,6 +337,7 @@ fun AddEditTransactionScreen(
                 note = ""
                 selectedTagIds = emptySet()
                 attachments = emptyList()
+                selectedPaymentChannel = null
                 occurredMillis = System.currentTimeMillis()
                 Toast.makeText(context, "已保存，请继续记下一笔", Toast.LENGTH_SHORT).show()
             } else {
@@ -451,7 +458,6 @@ fun AddEditTransactionScreen(
                     onClear = { amountExpr = "" },
                     onSaveAndAnother = { performSave(andAnother = true) },
                     onSave = { performSave(andAnother = false) },
-                    modifier = Modifier.navigationBarsPadding(),
                 )
             }
         },
@@ -460,6 +466,7 @@ fun AddEditTransactionScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .imePadding()
                 .padding(horizontal = 16.dp)
                 .testTag("add_edit_tx_screen"),
             contentPadding = PaddingValues(bottom = 24.dp),
@@ -627,7 +634,7 @@ fun AddEditTransactionScreen(
                     }
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("账户", style = MaterialTheme.typography.labelLarge)
+                        Text("资金账户（会计科目）", style = MaterialTheme.typography.labelLarge)
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -640,6 +647,24 @@ fun AddEditTransactionScreen(
                                 )
                             }
                         }
+                        Text("支付方式（渠道，不影响余额）", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            PaymentChannel.selectableValues.forEach { ch ->
+                                FilterChip(
+                                    selected = selectedPaymentChannel == ch,
+                                    onClick = { selectedPaymentChannel = if (selectedPaymentChannel == ch) null else ch },
+                                    label = { Text(PaymentChannel.displayName(ch)) },
+                                )
+                            }
+                        }
+                        Text(
+                            text = "绑卡提示：微信/支付宝绑卡支付时，账户选实际扣款的银行卡，支付方式选微信支付/支付宝，银行卡余额才会准确对账。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        )
                     }
                 }
             }
@@ -798,6 +823,7 @@ fun AddEditTransactionScreen(
                             label = { Text("商家 / 对方") },
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .onFocusChanged { if (it.isFocused) showKeypad = false }
                                 .testTag("merchant_input"),
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
@@ -836,6 +862,7 @@ fun AddEditTransactionScreen(
                             label = { Text("备注") },
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .onFocusChanged { if (it.isFocused) showKeypad = false }
                                 .testTag("note_input"),
                             maxLines = 2,
                             shape = RoundedCornerShape(14.dp),
