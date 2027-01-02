@@ -20,6 +20,8 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -59,12 +61,19 @@ jobs:
             CLEAN_KEY_PW="$(printf '%s' "$RELEASE_KEY_PASSWORD" | tr -d '\r\n')"
             echo "::add-mask::$CLEAN_STORE_PW"
             echo "::add-mask::$CLEAN_KEY_PW"
+            KS_SHA256="$(keytool -list -v -keystore "$RELEASE_KS" -storepass "$CLEAN_STORE_PW" -alias upload | awk '/SHA256:/{print $2; exit}')"
             echo "KEYSTORE_PATH=$RELEASE_KS" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=$CLEAN_STORE_PW" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$CLEAN_KEY_PW" >> "$GITHUB_ENV"
+            echo "USED_FIXED_KEY=true" >> "$GITHUB_ENV"
+            echo "EXPECTED_SIGNING_SHA256=$KS_SHA256" >> "$GITHUB_ENV"
             echo "### Release Signing" >> "$GITHUB_STEP_SUMMARY"
-            echo "Signed with configured \`RELEASE_KEYSTORE_BASE64\` secret." >> "$GITHUB_STEP_SUMMARY"
+            echo "Signed with fixed repository keystore secret (SHA-256: \`$KS_SHA256\`)." >> "$GITHUB_STEP_SUMMARY"
           else
+            if [ "${{ github.event_name }}" != "pull_request" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
+              echo "::error::Fixed release signing secrets are required on main to prevent breaking app upgrades."
+              exit 1
+            fi
             TEMP_PASS="$(openssl rand -hex 24)"
             echo "::add-mask::$TEMP_PASS"
             keytool -genkeypair -noprompt \
@@ -79,9 +88,10 @@ jobs:
             echo "KEYSTORE_PATH=$RELEASE_KS" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
+            echo "USED_FIXED_KEY=false" >> "$GITHUB_ENV"
             echo "::warning::RELEASE_KEYSTORE_BASE64 secret is not configured; generated a temporary per-run upload keystore."
             echo "### Release Signing" >> "$GITHUB_STEP_SUMMARY"
-            echo "> **Note:** Signed with a **temporary per-run keystore** because \`RELEASE_KEYSTORE_BASE64\` / \`RELEASE_STORE_PASSWORD\` / \`RELEASE_KEY_PASSWORD\` secrets are not configured. This APK is R8-minified, resource-shrunk, and installable, but future upgrades require a persistent upload keystore in repository secrets." >> "$GITHUB_STEP_SUMMARY"
+            echo "> **Note:** Signed with a **temporary per-run keystore** because repository signing secrets are missing." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Accept Android SDK licenses
@@ -96,12 +106,61 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug assembleRelease
 
+      - name: Verify release APK signature
+        if: success()
+        run: |
+          APK_PATH="$(ls app/build/outputs/apk/release/*.apk | head -n 1)"
+          APKSIGNER="$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)"
+          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
+            APK_SHA256="$("$APKSIGNER" verify --print-certs "$APK_PATH" | awk '/certificate SHA-256 digest:/{print $NF; exit}' | tr '[:upper:]' '[:lower:]')"
+          else
+            APK_SHA256="$(keytool -printcert -jarfile "$APK_PATH" | awk '/SHA256:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          fi
+          echo "Verified APK SHA-256: $APK_SHA256"
+          echo "VERIFIED_APK_SHA256=$APK_SHA256" >> "$GITHUB_ENV"
+          if [ "${USED_FIXED_KEY:-false}" = "true" ] && [ -n "${EXPECTED_SIGNING_SHA256:-}" ]; then
+            NORM_EXPECTED="$(printf '%s' "$EXPECTED_SIGNING_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+            if [ "$APK_SHA256" != "$NORM_EXPECTED" ]; then
+              echo "::error::Release APK signature mismatch! expected=$NORM_EXPECTED actual=$APK_SHA256"
+              exit 1
+            fi
+            echo "Signature matches fixed upload keystore."
+          fi
+
       - name: Report APK sizes
         if: success()
         run: |
           echo "### APK Sizes" >> "$GITHUB_STEP_SUMMARY"
           ls -lh app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk | awk '{print "- `" $9 "`: **" $5 "**"}' >> "$GITHUB_STEP_SUMMARY"
           ls -lh app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk
+
+      - name: Publish rolling GitHub Release (login-free download)
+        if: success() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.USED_FIXED_KEY == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK_SRC="$(ls app/build/outputs/apk/release/*.apk | head -n 1)"
+          ASSET_APK="$RUNNER_TEMP/qinghe-ledger-latest.apk"
+          cp "$APK_SRC" "$ASSET_APK"
+          APK_SIZE="$(ls -lh "$ASSET_APK" | awk '{print $5}')"
+          SHORT_SHA="$(printf '%s' "${{ github.sha }}" | cut -c1-7)"
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          cat > "$NOTES_FILE" <<EOF
+          最新正式包（R8 混淆 + 资源收缩，固定密钥签名，支持覆盖升级）。
+
+          - **Commit:** \`${SHORT_SHA}\`
+          - **APK Size:** \`${APK_SIZE}\`
+          - **Signing SHA-256:** \`${EXPECTED_SIGNING_SHA256}\`
+          - **CI Run:** https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+          免登录直链下载：https://github.com/${{ github.repository }}/releases/download/latest/qinghe-ledger-latest.apk
+          EOF
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest "$ASSET_APK" --clobber
+            gh release edit latest --title "青禾记账 Latest Release" --notes-file "$NOTES_FILE" --latest
+          else
+            gh release create latest "$ASSET_APK" --title "青禾记账 Latest Release" --notes-file "$NOTES_FILE" --latest
+          fi
 
       - name: Upload release APK
         if: success()
