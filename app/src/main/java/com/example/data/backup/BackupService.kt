@@ -18,9 +18,15 @@ import com.example.data.db.TxType
 import com.example.data.repo.LedgerRepository
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 import kotlin.math.abs
 
 class BackupService(
@@ -55,6 +61,104 @@ class BackupService(
             sync_ops = db.appMetaDao().getAllSyncOps(),
         )
         return envelopeAdapter.toJson(envelope)
+    }
+
+    suspend fun exportZipToStream(outputStream: OutputStream): Int {
+        val json = exportJson()
+        val activeAttachments = db.attachmentDao().getAllIncludingDeleted()
+            .filter { it.deletedAt == null }
+        var packedImages = 0
+        val packedNames = HashSet<String>()
+        ZipOutputStream(outputStream).use { zos ->
+            zos.putNextEntry(ZipEntry("ledger.json"))
+            zos.write(json.toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+
+            for (att in activeAttachments) {
+                val file = File(att.localPath)
+                if (file.isFile && packedNames.add(file.name)) {
+                    zos.putNextEntry(ZipEntry("attachments/${file.name}"))
+                    file.inputStream().use { it.copyTo(zos) }
+                    zos.closeEntry()
+                    packedImages++
+                }
+            }
+        }
+        return packedImages
+    }
+
+    fun parseZipPreview(inputStream: InputStream): Result<JsonImportPreview> = runCatching {
+        var jsonText: String? = null
+        var imageCount = 0
+        ZipInputStream(inputStream).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                val name = entry.name
+                if (!entry.isDirectory) {
+                    when {
+                        name == "ledger.json" -> {
+                            jsonText = zis.readBytes().toString(Charsets.UTF_8)
+                        }
+                        name.startsWith("attachments/") && !name.contains("..") -> {
+                            imageCount++
+                        }
+                    }
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+        val json = jsonText ?: throw IllegalArgumentException("ZIP 备份包中缺少 ledger.json")
+        parseJsonPreview(json).getOrThrow().copy(attachmentFileCount = imageCount)
+    }
+
+    suspend fun applyZipImport(
+        inputStream: InputStream,
+        mode: ImportConflictMode,
+        attachmentsDir: File,
+    ): Int {
+        attachmentsDir.mkdirs()
+        val canonicalDir = attachmentsDir.canonicalFile
+        var jsonText: String? = null
+        val restoredPathsByName = mutableMapOf<String, String>()
+        var restoredCount = 0
+
+        ZipInputStream(inputStream).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                val entryName = entry.name
+                if (!entry.isDirectory && !entryName.contains("..")) {
+                    when {
+                        entryName == "ledger.json" -> {
+                            jsonText = zis.readBytes().toString(Charsets.UTF_8)
+                        }
+                        entryName.startsWith("attachments/") -> {
+                            val fileName = entryName.removePrefix("attachments/").substringAfterLast('/')
+                            if (fileName.isNotBlank()) {
+                                val target = File(attachmentsDir, fileName)
+                                if (target.canonicalFile.parentFile == canonicalDir) {
+                                    target.outputStream().use { zis.copyTo(it) }
+                                    restoredPathsByName[fileName] = target.absolutePath
+                                    restoredCount++
+                                }
+                            }
+                        }
+                    }
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+
+        val json = jsonText ?: throw IllegalArgumentException("ZIP 备份包中缺少 ledger.json")
+        val preview = parseJsonPreview(json).getOrThrow()
+        val remappedAttachments = preview.envelope.attachments.map { att ->
+            val fileName = File(att.localPath).name
+            val mappedPath = restoredPathsByName[fileName]
+            if (mappedPath != null) att.copy(localPath = mappedPath) else att
+        }
+        applyJsonImport(preview.envelope.copy(attachments = remappedAttachments), mode)
+        return restoredCount
     }
 
     fun parseJsonPreview(json: String): Result<JsonImportPreview> = runCatching {

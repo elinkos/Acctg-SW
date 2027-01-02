@@ -91,7 +91,7 @@ fun TransactionItemRow(
         else -> CategoryIconMapper.iconForKey(category?.icon)
     }
     val title = when (tx.type) {
-        TxType.TRANSFER -> "转账 · ${account?.name ?: "账户"} → ${toAccount?.name ?: "账户"}"
+        TxType.TRANSFER -> "互转 · ${account?.name ?: "账户"} → ${toAccount?.name ?: "账户"}"
         TxType.REFUND -> buildString {
             append("退款")
             if (category != null) append(" · ${category.name}")

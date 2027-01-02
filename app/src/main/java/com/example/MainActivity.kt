@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -48,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,8 +62,15 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.autocapture.BillParserEngine
+import com.example.autocapture.OfflineOcrService
+import com.example.autocapture.ParseOutcome
+import com.example.core.ImageStorageHelper
 import com.example.core.NotificationHelper
 import com.example.data.db.TxSource
+import com.example.ui.viewmodel.SharedImageDraft
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.ui.components.AppLockOverlay
 import com.example.ui.screens.AccountsScreen
 import com.example.ui.screens.AddEditTransactionScreen
@@ -211,6 +220,37 @@ class MainActivity : FragmentActivity() {
                 lifecycleScope.launch {
                     viewModel.ingestManualBillText(sharedText, TxSource.SHARE_TEXT)
                     pendingDeepRoute.value = Routes.CANDIDATES
+                }
+            }
+            return
+        }
+        if (intent.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true) {
+            val imageUri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            if (imageUri != null) {
+                lifecycleScope.launch {
+                    val app = application as LedgerApplication
+                    val prefs = app.container.preferences.getSnapshot()
+                    val compressed = withContext(Dispatchers.IO) {
+                        ImageStorageHelper.compressAndSaveUri(this@MainActivity, imageUri)
+                    }
+                    if (compressed != null) {
+                        val ocrText = if (prefs.ocrMode == OfflineOcrService.MODE_OFFLINE_MLKIT) {
+                            OfflineOcrService.recognizeText(this@MainActivity, imageUri).getOrDefault("")
+                        } else ""
+                        val outcome = if (ocrText.isNotBlank()) {
+                            BillParserEngine.parse(ocrText, null, viewModel.getParsingRuleSet())
+                        } else null
+                        viewModel.setPendingImageDraft(
+                            SharedImageDraft(
+                                localPath = compressed.localPath,
+                                mime = compressed.mime,
+                                sizeBytes = compressed.sizeBytes,
+                                ocrText = ocrText,
+                                parsedOutcome = outcome,
+                            ),
+                        )
+                        pendingDeepRoute.value = Routes.ADD_EDIT_TX
+                    }
                 }
             }
             return
@@ -705,6 +745,7 @@ private fun LedgerNavHost(
                 defaultExpenseCategoryId = prefs.defaultExpenseCategoryId,
                 defaultIncomeCategoryId = prefs.defaultIncomeCategoryId,
                 currencySymbol = prefs.currencySymbol,
+                ocrMode = prefs.ocrMode,
                 onSaveAsTemplate = { name, type, amountCents, accountId, toAccountId, categoryId, merchant, note ->
                     viewModel.saveQuickTemplate(
                         existing = null,
@@ -749,6 +790,7 @@ private fun LedgerNavHost(
                 onMigrateAndDeleteCategory = viewModel::migrateAndDeleteCategory,
                 onSaveTag = viewModel::saveTag,
                 onDeleteTag = viewModel::deleteTag,
+                onExpandDefaultCategories = viewModel::expandMissingDefaultCategories,
                 onNavigateBack = { navController.popBackStack() },
             )
         }
@@ -832,10 +874,12 @@ private fun LedgerNavHost(
             AutoCaptureSettingsScreen(
                 notificationCaptureEnabled = prefs.notificationCaptureEnabled,
                 smsCaptureEnabled = prefs.smsCaptureEnabled,
+                ocrMode = prefs.ocrMode,
                 ruleSet = parsingRuleSet,
                 currencySymbol = prefs.currencySymbol,
                 onToggleNotificationCapture = viewModel::setNotificationCaptureEnabled,
                 onToggleSmsCapture = viewModel::setSmsCaptureEnabled,
+                onSelectOcrMode = viewModel::setOcrMode,
                 onToggleRule = viewModel::toggleParsingRule,
                 onTestParse = viewModel::testParseText,
                 onOpenRulesManagement = { navController.navigate(Routes.RULES) },

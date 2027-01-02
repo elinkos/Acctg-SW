@@ -868,7 +868,7 @@ fun TransactionsScreen(
             title = {
                 Text(
                     text = when (tx.type) {
-                        TxType.TRANSFER -> "转账详情"
+                        TxType.TRANSFER -> "内部互转详情"
                         TxType.INCOME -> "收入详情 · ${cat?.name ?: ""}"
                         TxType.REFUND -> "退款详情 · ${cat?.name ?: ""}"
                         else -> "支出详情 · ${cat?.name ?: ""}"

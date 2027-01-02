@@ -1,8 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/app_icon_mark"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist sprout / folded ledger leaf (2 clean shapes, safe inside 66dp circle) -->
+    <path
+        android:fillColor="#F6F2E9"
+        android:pathData="M34,36 C34,31.6 37.6,28 42,28 L66,28 C70.4,28 74,31.6 74,36 L74,72 C74,76.4 70.4,80 66,80 L42,80 C37.6,80 34,76.4 34,72 Z" />
+    <!-- Clean leaf cut / balance bar accent -->
+    <path
+        android:fillColor="#174B3B"
+        android:pathData="M43,43 L65,43 C66.7,43 68,44.3 68,46 C68,47.7 66.7,49 65,49 L43,49 C41.3,49 40,47.7 40,46 C40,44.3 41.3,43 43,43 Z" />
+    <path
+        android:fillColor="#174B3B"
+        android:pathData="M43,55 L57,55 C58.7,55 60,56.3 60,58 C60,59.7 58.7,61 57,61 L43,61 C41.3,61 40,59.7 40,58 C40,56.3 41.3,55 43,55 Z" />
+    <!-- Warm gold dot representing balanced ledger / coin -->
+    <path
+        android:fillColor="#D9B15F"
+        android:pathData="M65,62 C68.9,62 72,65.1 72,69 C72,72.9 68.9,76 65,76 C61.1,76 58,72.9 58,69 C58,65.1 61.1,62 65,62 Z" />
+</vector>

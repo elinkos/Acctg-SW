@@ -279,7 +279,7 @@ private fun QuickEntrySheet(
                     }
 
                     // Type Segmented Control
-                    val opts = listOf(TxType.EXPENSE to "支出", TxType.INCOME to "收入", TxType.TRANSFER to "转账")
+                    val opts = listOf(TxType.EXPENSE to "支出", TxType.INCOME to "收入", TxType.TRANSFER to "互转")
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         opts.forEachIndexed { idx, (typeVal, label) ->
                             SegmentedButton(

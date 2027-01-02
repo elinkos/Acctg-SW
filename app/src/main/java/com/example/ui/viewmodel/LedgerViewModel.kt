@@ -56,7 +56,17 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
+
+data class SharedImageDraft(
+    val localPath: String,
+    val mime: String,
+    val sizeBytes: Long,
+    val ocrText: String,
+    val parsedOutcome: ParseOutcome?,
+)
 
 data class TransactionFilterState(
     val query: String = "",
@@ -340,6 +350,19 @@ class LedgerViewModel(
     private val _lastDeletedTxId = MutableStateFlow<String?>(null)
     val lastDeletedTxId: StateFlow<String?> = _lastDeletedTxId.asStateFlow()
 
+    private val _pendingImageDraft = MutableStateFlow<SharedImageDraft?>(null)
+    val pendingImageDraft: StateFlow<SharedImageDraft?> = _pendingImageDraft.asStateFlow()
+
+    fun setPendingImageDraft(draft: SharedImageDraft?) {
+        _pendingImageDraft.value = draft
+    }
+
+    fun consumePendingImageDraft(): SharedImageDraft? {
+        val current = _pendingImageDraft.value
+        _pendingImageDraft.value = null
+        return current
+    }
+
     fun setSelectedMonth(period: String) {
         _selectedMonthOverride.value = period
     }
@@ -563,6 +586,9 @@ class LedgerViewModel(
 
     suspend fun deleteCategory(categoryId: String): CategoryDeleteResult =
         repository.deleteCategorySafely(categoryId)
+
+    suspend fun expandMissingDefaultCategories(): Int =
+        repository.expandMissingDefaultCategories()
 
     fun migrateAndDeleteCategory(fromId: String, toId: String) {
         viewModelScope.launch {
@@ -932,6 +958,7 @@ class LedgerViewModel(
     fun setDarkThemeMode(mode: String) = viewModelScope.launch { preferences.setDarkThemeMode(mode) }
     fun setLaunchToAddMode(enabled: Boolean) = viewModelScope.launch { preferences.setLaunchToAddMode(enabled) }
     fun setHideAmounts(hidden: Boolean) = viewModelScope.launch { preferences.setHideAmounts(hidden) }
+    fun setOcrMode(mode: String) = viewModelScope.launch { preferences.setOcrMode(mode) }
 
     fun setBillingCycleStartDay(day: Int) {
         viewModelScope.launch {
@@ -981,6 +1008,12 @@ class LedgerViewModel(
 
     // Backup & Import/Export & Snapshots & WebDAV
     suspend fun exportJsonString(): String = backupService.exportJson()
+    suspend fun exportZipToStream(outputStream: OutputStream): Int =
+        backupService.exportZipToStream(outputStream)
+    fun previewZipImport(inputStream: InputStream): Result<JsonImportPreview> =
+        backupService.parseZipPreview(inputStream)
+    suspend fun applyZipImport(inputStream: InputStream, mode: ImportConflictMode): Int =
+        backupService.applyZipImport(inputStream, mode, container.attachmentsDir)
     fun previewJsonImport(json: String): Result<JsonImportPreview> = backupService.parseJsonPreview(json)
     suspend fun applyJsonImport(preview: JsonImportPreview, mode: ImportConflictMode) =
         backupService.applyJsonImport(preview.envelope, mode)

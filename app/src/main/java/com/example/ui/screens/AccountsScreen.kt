@@ -206,6 +206,25 @@ fun AccountsScreen(
         val accTxs = remember(allTransactions, ab.account.id) {
             allTransactions.filter { it.accountId == ab.account.id || it.toAccountId == ab.account.id }
         }
+        val (accInflow, accOutflow) = remember(accTxs, ab.account.id) {
+            var inflow = 0L
+            var outflow = 0L
+            for (t in accTxs) {
+                when (t.type) {
+                    com.example.data.db.TxType.INCOME, com.example.data.db.TxType.REFUND -> {
+                        if (t.accountId == ab.account.id) inflow += t.amount
+                    }
+                    com.example.data.db.TxType.EXPENSE -> {
+                        if (t.accountId == ab.account.id) outflow += t.amount
+                    }
+                    com.example.data.db.TxType.TRANSFER -> {
+                        if (t.accountId == ab.account.id) outflow += t.amount
+                        if (t.toAccountId == ab.account.id) inflow += t.amount
+                    }
+                }
+            }
+            inflow to outflow
+        }
         ModalBottomSheet(onDismissRequest = { inspectingAccount = null }) {
             Column(
                 modifier = Modifier
@@ -226,7 +245,23 @@ fun AccountsScreen(
                         )
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Text(
+                        "账户流入(含互转/退款) +${MoneyUtil.formatCents(accInflow, currencySymbol)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ledgerColors.income,
+                    )
+                    Text(
+                        "账户流出(含互转) -${MoneyUtil.formatCents(accOutflow, currencySymbol)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ledgerColors.expense,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
                 HorizontalDivider()
                 if (accTxs.isEmpty()) {
                     Text(

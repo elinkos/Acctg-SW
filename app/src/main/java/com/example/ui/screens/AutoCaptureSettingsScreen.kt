@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +52,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.example.autocapture.LedgerNotificationListenerService
+import com.example.autocapture.OfflineOcrService
 import com.example.autocapture.ParseOutcome
 import com.example.autocapture.ParsingRuleSet
 import com.example.core.MoneyUtil
@@ -61,10 +63,12 @@ import com.example.data.db.TxType
 fun AutoCaptureSettingsScreen(
     notificationCaptureEnabled: Boolean,
     smsCaptureEnabled: Boolean,
+    ocrMode: String = OfflineOcrService.MODE_OFFLINE_MLKIT,
     ruleSet: ParsingRuleSet,
     currencySymbol: String,
     onToggleNotificationCapture: (Boolean) -> Unit,
     onToggleSmsCapture: (Boolean) -> Unit,
+    onSelectOcrMode: (String) -> Unit = {},
     onToggleRule: (String, Boolean) -> Unit,
     onTestParse: (String) -> ParseOutcome,
     onOpenRulesManagement: () -> Unit = {},
@@ -201,6 +205,45 @@ fun AutoCaptureSettingsScreen(
                                     }
                                 }
                             },
+                        )
+                    }
+                }
+            }
+
+            // Optional OCR Model Selector Card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 1.dp,
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("截图/拍照 OCR 识别模式（可选）", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "支持从微信/支付宝等应用直接「分享截图」到青禾记账，原图会自动保存为凭证附件。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = ocrMode == OfflineOcrService.MODE_OFFLINE_MLKIT,
+                                onClick = { onSelectOcrMode(OfflineOcrService.MODE_OFFLINE_MLKIT) },
+                                label = { Text("内置离线中文") },
+                            )
+                            FilterChip(
+                                selected = ocrMode == OfflineOcrService.MODE_MANUAL_ONLY,
+                                onClick = { onSelectOcrMode(OfflineOcrService.MODE_MANUAL_ONLY) },
+                                label = { Text("仅存图不识别") },
+                            )
+                        }
+                        Text(
+                            text = if (ocrMode == OfflineOcrService.MODE_OFFLINE_MLKIT) {
+                                "当前：使用 ML Kit 离线中文模型，100% 本地识别金额与商户，不上传图片、不依赖 Google 服务。"
+                            } else {
+                                "当前：关闭 App 内自动 OCR，截图直接存为凭证；可搭配手机自带识屏/提取文字功能分享解析。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }

@@ -827,6 +827,97 @@ class LedgerDatabaseRobolectricTest {
     }
 
     @Test
+    fun `expandMissingDefaultCategories is idempotent and adds granular subcategories`() = runTest {
+        repo.ensureInitialized()
+        val before = repo.categoriesFlow.first().size
+        // Fresh seed already contains granular categories -> 0 added
+        assertEquals(0, repo.expandMissingDefaultCategories())
+        assertEquals(before, repo.categoriesFlow.first().size)
+
+        val cats = repo.categoriesFlow.first()
+        val breakfast = cats.firstOrNull { it.name == "早餐" }
+        val lunch = cats.firstOrNull { it.name == "午餐" }
+        val dinner = cats.firstOrNull { it.name == "晚餐" }
+        val pet = cats.firstOrNull { it.name == "宠物" }
+        assertNotNull(breakfast)
+        assertNotNull(lunch)
+        assertNotNull(dinner)
+        assertNotNull(pet)
+
+        // Delete one subcategory and verify expand restores it without duplicating others
+        val now = DateTimeUtil.nowUtcIso()
+        repo.upsertCategory(breakfast!!.copy(deletedAt = now))
+        assertEquals(1, repo.expandMissingDefaultCategories())
+        assertEquals(before, repo.categoriesFlow.first().size)
+    }
+
+    @Test
+    fun `zip full backup packs and restores attachment images with path remapping`() = runTest {
+        repo.ensureInitialized()
+        val now = DateTimeUtil.nowUtcIso()
+        val accId = repo.accountsWithBalanceFlow.first().first().account.id
+        val catId = repo.categoriesFlow.first().first { it.type == TxType.EXPENSE }.id
+
+        val srcDir = File(context.cacheDir, "zip_src_att").apply { mkdirs() }
+        val imgFile = File(srcDir, "att_sample_receipt.jpg").apply {
+            writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3, 4))
+        }
+        val att = AttachmentEntity(
+            id = UuidV7.generate(),
+            transactionId = "",
+            localPath = imgFile.absolutePath,
+            mime = "image/jpeg",
+            size = imgFile.length(),
+            createdAt = now,
+            updatedAt = now,
+        )
+
+        val txId = repo.saveTransaction(
+            type = TxType.EXPENSE,
+            amountCents = 2800L,
+            accountId = accId,
+            toAccountId = null,
+            categoryId = catId,
+            occurredAtUtc = now,
+            merchant = "面馆",
+            note = "带图记录",
+            attachments = listOf(att),
+        )
+
+        val zipOut = java.io.ByteArrayOutputStream()
+        val packedCount = backupService.exportZipToStream(zipOut)
+        assertEquals(1, packedCount)
+        val zipBytes = zipOut.toByteArray()
+
+        val preview = backupService.parseZipPreview(java.io.ByteArrayInputStream(zipBytes)).getOrThrow()
+        assertEquals(1, preview.attachmentFileCount)
+        assertEquals(1, preview.transactionCount)
+
+        // Wipe DB and restore into a brand new attachments directory
+        repo.clearAllUserData()
+        val dstDir = File(context.cacheDir, "zip_dst_att").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        val restoredCount = backupService.applyZipImport(
+            java.io.ByteArrayInputStream(zipBytes),
+            ImportConflictMode.OVERWRITE,
+            dstDir,
+        )
+        assertEquals(1, restoredCount)
+
+        val restoredAtts = repo.getAttachmentsForTransaction(txId)
+        assertEquals(1, restoredAtts.size)
+        val restoredFile = File(restoredAtts.first().localPath)
+        assertTrue(restoredFile.exists())
+        assertEquals(dstDir.canonicalPath, restoredFile.parentFile?.canonicalPath)
+        assertEquals(imgFile.length(), restoredFile.length())
+
+        srcDir.deleteRecursively()
+        dstDir.deleteRecursively()
+    }
+
+    @Test
     fun `secret box handles empty legacy plaintext and graceful fallback`() {
         assertEquals("", SecretBox.encrypt(""))
         assertEquals("", SecretBox.decrypt(""))

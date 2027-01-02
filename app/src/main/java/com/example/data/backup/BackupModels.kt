@@ -50,6 +50,7 @@ data class JsonImportPreview(
     val budgetCount: Int,
     val recurringCount: Int,
     val envelope: LedgerBackupEnvelope,
+    val attachmentFileCount: Int = 0,
 )
 
 enum class CsvTemplateType(val label: String) {

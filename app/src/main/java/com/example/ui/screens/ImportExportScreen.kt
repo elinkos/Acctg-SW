@@ -83,6 +83,7 @@ fun ImportExportScreen(
     val prefs by viewModel.prefsState.collectAsStateWithLifecycle()
 
     var pendingJsonPreview by remember { mutableStateOf<JsonImportPreview?>(null) }
+    var pendingZipUri by remember { mutableStateOf<android.net.Uri?>(null) }
     var pendingCsvPreview by remember { mutableStateOf<CsvImportPreview?>(null) }
     var selectedCsvTemplate by remember { mutableStateOf<CsvTemplateType?>(null) }
     var snapshots by remember { mutableStateOf<List<SnapshotFileInfo>>(emptyList()) }
@@ -94,6 +95,41 @@ fun ImportExportScreen(
 
     LaunchedEffect(Unit) {
         snapshots = viewModel.listLocalSnapshots()
+    }
+
+    val saveZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val count = withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        viewModel.exportZipToStream(out)
+                    } ?: 0
+                }
+                Toast.makeText(context, "ZIP 图文备份已保存（含 $count 张凭证图）", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val openZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        viewModel.previewZipImport(input)
+                    } ?: Result.failure(IllegalArgumentException("无法读取 ZIP 文件"))
+                }
+                res.onSuccess {
+                    pendingZipUri = uri
+                    pendingJsonPreview = it
+                }.onFailure {
+                    Toast.makeText(context, it.message ?: "ZIP 解析失败", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
     }
 
     val saveJsonLauncher = rememberLauncherForActivityResult(
@@ -194,6 +230,71 @@ fun ImportExportScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            // ZIP Full Backup (JSON + Receipt/Screenshot Images)
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+                    tonalElevation = 1.dp,
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("ZIP 图文全量备份（推荐换机）", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "打包 ledger.json 与全部截图/小票凭证图片为一个文件，换手机恢复后图文齐全；仍完全兼容旧版 JSON/CSV。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = {
+                                    onSuppressNextLock()
+                                    val name = "qinghe_full_backup_${DateTimeUtil.formatBackupTimestamp()}.zip"
+                                    saveZipLauncher.launch(name)
+                                },
+                                modifier = Modifier.weight(1f).testTag("export_zip_button"),
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("导出 ZIP")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        val file = withContext(Dispatchers.IO) {
+                                            val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+                                            File(dir, "qinghe_full_backup_${DateTimeUtil.formatBackupTimestamp()}.zip").also { f ->
+                                                f.outputStream().use { out -> viewModel.exportZipToStream(out) }
+                                            }
+                                        }
+                                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                                        val intent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "application/zip"
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        onSuppressNextLock()
+                                        context.startActivity(Intent.createChooser(intent, "分享 ZIP 图文备份"))
+                                    }
+                                },
+                            ) {
+                                Icon(Icons.Rounded.Share, contentDescription = "分享 ZIP")
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onSuppressNextLock()
+                                openZipLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("import_zip_button"),
+                        ) {
+                            Icon(Icons.Rounded.UploadFile, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("从 ZIP 图文备份包恢复")
+                        }
+                    }
+                }
+            }
+
             // JSON Full Backup
             item {
                 Surface(
@@ -488,14 +589,19 @@ fun ImportExportScreen(
     }
 
     pendingJsonPreview?.let { preview ->
+        val isZip = pendingZipUri != null
         AlertDialog(
-            onDismissRequest = { pendingJsonPreview = null },
-            title = { Text("确认 JSON 恢复") },
+            onDismissRequest = {
+                pendingJsonPreview = null
+                pendingZipUri = null
+            },
+            title = { Text(if (isZip) "确认 ZIP 图文恢复" else "确认 JSON 恢复") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Schema 版本：v${preview.schemaVersion} · 协议 v${preview.protocolVersion}")
                     Text("导出时间：${DateTimeUtil.formatLocalDateTime(preview.exportedAt)}")
-                    Text("包含：${preview.accountCount} 账户、${preview.categoryCount} 分类、${preview.transactionCount} 笔交易、${preview.budgetCount} 条预算、${preview.recurringCount} 条周期账单")
+                    Text("包含：${preview.accountCount} 账户、${preview.categoryCount} 分类、${preview.transactionCount} 笔交易、${preview.budgetCount} 条预算、${preview.recurringCount} 条周期账单" +
+                        if (isZip) "、${preview.attachmentFileCount} 张凭证图" else "")
                     Spacer(Modifier.height(6.dp))
                     Text("请选择冲突恢复策略：", style = MaterialTheme.typography.labelLarge)
                 }
@@ -504,9 +610,20 @@ fun ImportExportScreen(
                 TextButton(
                     onClick = {
                         scope.launch {
-                            viewModel.applyJsonImport(preview, ImportConflictMode.MERGE)
+                            val zUri = pendingZipUri
+                            if (zUri != null) {
+                                val imgCount = withContext(Dispatchers.IO) {
+                                    context.contentResolver.openInputStream(zUri)?.use { input ->
+                                        viewModel.applyZipImport(input, ImportConflictMode.MERGE)
+                                    } ?: 0
+                                }
+                                Toast.makeText(context, "已合并恢复（含 $imgCount 张凭证图）", Toast.LENGTH_SHORT).show()
+                            } else {
+                                viewModel.applyJsonImport(preview, ImportConflictMode.MERGE)
+                                Toast.makeText(context, "已按更新时间合并恢复", Toast.LENGTH_SHORT).show()
+                            }
                             pendingJsonPreview = null
-                            Toast.makeText(context, "已按更新时间合并恢复", Toast.LENGTH_SHORT).show()
+                            pendingZipUri = null
                         }
                     },
                 ) { Text("智能合并") }
@@ -516,13 +633,27 @@ fun ImportExportScreen(
                     TextButton(
                         onClick = {
                             scope.launch {
-                                viewModel.applyJsonImport(preview, ImportConflictMode.OVERWRITE)
+                                val zUri = pendingZipUri
+                                if (zUri != null) {
+                                    val imgCount = withContext(Dispatchers.IO) {
+                                        context.contentResolver.openInputStream(zUri)?.use { input ->
+                                            viewModel.applyZipImport(input, ImportConflictMode.OVERWRITE)
+                                        } ?: 0
+                                    }
+                                    Toast.makeText(context, "已全量覆盖恢复（含 $imgCount 张凭证图）", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    viewModel.applyJsonImport(preview, ImportConflictMode.OVERWRITE)
+                                    Toast.makeText(context, "已全量覆盖恢复", Toast.LENGTH_SHORT).show()
+                                }
                                 pendingJsonPreview = null
-                                Toast.makeText(context, "已全量覆盖恢复", Toast.LENGTH_SHORT).show()
+                                pendingZipUri = null
                             }
                         },
                     ) { Text("全量覆盖", color = MaterialTheme.colorScheme.error) }
-                    TextButton(onClick = { pendingJsonPreview = null }) { Text("取消") }
+                    TextButton(onClick = {
+                        pendingJsonPreview = null
+                        pendingZipUri = null
+                    }) { Text("取消") }
                 }
             },
         )

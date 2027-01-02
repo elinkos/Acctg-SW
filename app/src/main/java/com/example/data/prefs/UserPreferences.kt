@@ -36,6 +36,7 @@ data class UserPrefsSnapshot(
     val webdavPassword: String = "",
     val lastAutoSnapshotDate: String = "",
     val hideAmounts: Boolean = false,
+    val ocrMode: String = "offline_mlkit", // offline_mlkit / manual_only
 )
 
 class UserPreferences(private val context: Context) {
@@ -61,6 +62,7 @@ class UserPreferences(private val context: Context) {
         val WEBDAV_PASSWORD = stringPreferencesKey("webdav_password")
         val LAST_AUTO_SNAPSHOT_DATE = stringPreferencesKey("last_auto_snapshot_date")
         val HIDE_AMOUNTS = booleanPreferencesKey("hide_amounts")
+        val OCR_MODE = stringPreferencesKey("ocr_mode")
     }
 
     val prefsFlow: Flow<UserPrefsSnapshot> = context.dataStore.data.map { prefs ->
@@ -85,6 +87,7 @@ class UserPreferences(private val context: Context) {
             webdavPassword = SecretBox.decrypt(prefs[Keys.WEBDAV_PASSWORD] ?: ""),
             lastAutoSnapshotDate = prefs[Keys.LAST_AUTO_SNAPSHOT_DATE] ?: "",
             hideAmounts = prefs[Keys.HIDE_AMOUNTS] ?: false,
+            ocrMode = prefs[Keys.OCR_MODE] ?: "offline_mlkit",
         )
     }
 
@@ -170,6 +173,10 @@ class UserPreferences(private val context: Context) {
 
     suspend fun setHideAmounts(hidden: Boolean) {
         context.dataStore.edit { it[Keys.HIDE_AMOUNTS] = hidden }
+    }
+
+    suspend fun setOcrMode(mode: String) {
+        context.dataStore.edit { it[Keys.OCR_MODE] = mode }
     }
 
     suspend fun hasAlertedBudgetKey(key: String): Boolean {

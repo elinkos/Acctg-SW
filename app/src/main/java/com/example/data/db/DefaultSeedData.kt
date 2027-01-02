@@ -95,7 +95,7 @@ object DefaultSeedData {
             }
         }
 
-        // Expense categories (1st & 2nd level)
+        // Expense categories (1st & 2nd level — keep L1 concise, L2 granular)
         addGroup(
             name = "餐饮",
             type = TxType.EXPENSE,
@@ -103,6 +103,12 @@ object DefaultSeedData {
             color = "#E06C4E",
             children = listOf(
                 "三餐" to "lunch_dining",
+                "早餐" to "lunch_dining",
+                "午餐" to "lunch_dining",
+                "晚餐" to "lunch_dining",
+                "夜宵" to "bakery_dining",
+                "外卖" to "lunch_dining",
+                "买菜做饭" to "shopping_cart",
                 "咖啡奶茶" to "local_cafe",
                 "水果零食" to "bakery_dining",
                 "请客聚餐" to "liquor",
@@ -116,7 +122,11 @@ object DefaultSeedData {
             children = listOf(
                 "地铁公交" to "directions_subway",
                 "打车" to "local_taxi",
+                "加油充电" to "local_gas_station",
                 "加油停车" to "local_gas_station",
+                "停车费" to "local_gas_station",
+                "高速过路" to "directions_car",
+                "保养维修" to "directions_car",
                 "高铁机票" to "flight",
             ),
         )
@@ -128,7 +138,10 @@ object DefaultSeedData {
             children = listOf(
                 "日用百货" to "shopping_cart",
                 "服饰美妆" to "checkroom",
+                "服饰鞋包" to "checkroom",
+                "美妆护肤" to "checkroom",
                 "数码家电" to "devices",
+                "家居软装" to "home",
             ),
         )
         addGroup(
@@ -138,8 +151,12 @@ object DefaultSeedData {
             color = "#8B5CF6",
             children = listOf(
                 "房租物业" to "apartment",
+                "房租" to "apartment",
+                "房贷" to "home",
+                "物业费" to "apartment",
                 "水电燃气" to "bolt",
                 "话费网费" to "wifi",
+                "维修家政" to "home",
             ),
         )
         addGroup(
@@ -149,7 +166,9 @@ object DefaultSeedData {
             color = "#F59E0B",
             children = listOf(
                 "电影演出" to "theaters",
+                "软件会员" to "devices",
                 "游戏会员" to "sports_esports",
+                "运动健身" to "health_and_safety",
                 "旅行度假" to "luggage",
             ),
         )
@@ -161,6 +180,7 @@ object DefaultSeedData {
             children = listOf(
                 "看病买药" to "medication",
                 "体检保健" to "health_and_safety",
+                "商业保险" to "health_and_safety",
             ),
         )
         addGroup(
@@ -184,11 +204,23 @@ object DefaultSeedData {
             ),
         )
         addGroup(
+            name = "宠物",
+            type = TxType.EXPENSE,
+            icon = "favorite",
+            color = "#F97316",
+            children = listOf(
+                "粮油用品" to "shopping_bag",
+                "医疗洗护" to "local_hospital",
+            ),
+        )
+        addGroup(
             name = "其他支出",
             type = TxType.EXPENSE,
             icon = "category",
             color = "#64748B",
-            children = emptyList(),
+            children = listOf(
+                "税费手续费" to "receipt_long",
+            ),
         )
 
         // Income categories

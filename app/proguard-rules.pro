@@ -24,6 +24,11 @@
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
+# ML Kit offline Chinese OCR
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.**
+
 # Suppress benign warnings from optional / transitive references
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**

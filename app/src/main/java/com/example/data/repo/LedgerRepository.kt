@@ -453,6 +453,45 @@ class LedgerRepository(
         categoryDao.upsert(category.copy(updatedAt = DateTimeUtil.nowUtcIso()))
     }
 
+    /**
+     * Idempotently inserts any newly added default L1/L2 categories (e.g. 早餐/午餐/晚餐/外卖/宠物)
+     * without modifying or duplicating existing user categories.
+     */
+    suspend fun expandMissingDefaultCategories(): Int {
+        val now = DateTimeUtil.nowUtcIso()
+        val defaults = DefaultSeedData.buildDefaultCategories(now)
+        val existing = categoryDao.observeActive().first().toMutableList()
+        var addedCount = 0
+
+        db.withTransaction {
+            // Pass 1: ensure L1 parent categories exist
+            val parentIdMap = mutableMapOf<String, String>()
+            for (cat in defaults.filter { it.parentId == null }) {
+                val found = existing.firstOrNull { it.type == cat.type && it.parentId == null && it.name == cat.name }
+                if (found != null) {
+                    parentIdMap[cat.id] = found.id
+                } else {
+                    categoryDao.upsert(cat)
+                    existing += cat
+                    parentIdMap[cat.id] = cat.id
+                    addedCount++
+                }
+            }
+            // Pass 2: ensure L2 child categories exist
+            for (cat in defaults.filter { it.parentId != null }) {
+                val mappedParentId = cat.parentId?.let { parentIdMap[it] } ?: continue
+                val exists = existing.any { it.type == cat.type && it.parentId == mappedParentId && it.name == cat.name }
+                if (!exists) {
+                    val inserted = cat.copy(parentId = mappedParentId)
+                    categoryDao.upsert(inserted)
+                    existing += inserted
+                    addedCount++
+                }
+            }
+        }
+        return addedCount
+    }
+
     suspend fun deleteCategorySafely(categoryId: String): CategoryDeleteResult {
         val txCount = categoryDao.countTransactionsUsingCategory(categoryId)
         val subCount = categoryDao.countSubcategories(categoryId)

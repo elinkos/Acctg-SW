@@ -13,8 +13,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.io.File
 
 class AppContainer(context: Context) {
+    val attachmentsDir: File = File(context.applicationContext.filesDir, "attachments")
     val database: LedgerDatabase = LedgerDatabase.create(context)
     val preferences: UserPreferences = UserPreferences(context)
     val repository: LedgerRepository = LedgerRepository(context, database, preferences)

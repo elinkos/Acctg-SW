@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -75,8 +77,10 @@ fun CategoriesTagsScreen(
     onMigrateAndDeleteCategory: (String, String) -> Unit,
     onSaveTag: (TagEntity?, String, String) -> Unit,
     onDeleteTag: (TagEntity) -> Unit,
+    onExpandDefaultCategories: suspend () -> Int = { 0 },
     onNavigateBack: () -> Unit,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var tabIndex by remember { mutableIntStateOf(0) } // 0: 支出分类, 1: 收入分类, 2: 标签
     var showCatEditor by remember { mutableStateOf(false) }
@@ -102,6 +106,22 @@ fun CategoriesTagsScreen(
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    if (tabIndex != 2) {
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    val added = onExpandDefaultCategories()
+                                    val msg = if (added > 0) "已补充 $added 个常用细分分类" else "常用细分分类已齐全"
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.testTag("expand_categories_btn"),
+                        ) {
+                            Text("补充细分")
+                        }
                     }
                 },
             )

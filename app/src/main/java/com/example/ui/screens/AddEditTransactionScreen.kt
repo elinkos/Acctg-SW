@@ -86,6 +86,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
+import com.example.autocapture.BillParserEngine
+import com.example.autocapture.OfflineOcrService
+import com.example.autocapture.ParseOutcome
 import com.example.core.DateTimeUtil
 import com.example.core.ImageStorageHelper
 import com.example.core.MoneyUtil
@@ -126,6 +129,7 @@ fun AddEditTransactionScreen(
     defaultExpenseCategoryId: String,
     defaultIncomeCategoryId: String,
     currencySymbol: String,
+    ocrMode: String = OfflineOcrService.MODE_OFFLINE_MLKIT,
     onSaveAsTemplate: (
         name: String,
         type: String,
@@ -165,6 +169,56 @@ fun AddEditTransactionScreen(
     var showTimePicker by remember { mutableStateOf(false) }
     var showMoreFields by remember { mutableStateOf(false) }
     var showSaveTemplateDialog by remember { mutableStateOf(false) }
+    var ocrBusy by remember { mutableStateOf(false) }
+
+    fun applyParsedOutcome(outcome: ParseOutcome?, ocrText: String, showToast: Boolean = true) {
+        if (ocrText.isNotBlank() && note.isBlank()) {
+            note = ocrText.replace('\n', ' ').take(60)
+        }
+        if (outcome is ParseOutcome.Parsed) {
+            txType = outcome.txType
+            amountExpr = MoneyUtil.centsToPlainYuan(outcome.amountCents)
+            if (!outcome.merchant.isNullOrBlank() && merchant.isBlank()) {
+                merchant = outcome.merchant
+            }
+            if (!outcome.paymentChannel.isNullOrBlank() && selectedPaymentChannel == null) {
+                selectedPaymentChannel = outcome.paymentChannel
+            }
+            if (!outcome.accountHint.isNullOrBlank()) {
+                activeAccounts.firstOrNull { it.name.contains(outcome.accountHint, ignoreCase = true) }
+                    ?.let { selectedAccountId = it.id }
+            }
+            if (showToast) {
+                Toast.makeText(
+                    context,
+                    "已识别 ${MoneyUtil.formatCents(outcome.amountCents, currencySymbol)}，请核对后保存",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        } else if (showToast && ocrText.isNotBlank()) {
+            Toast.makeText(context, "已提取文字但未定位金额，请核对补充", Toast.LENGTH_SHORT).show()
+        } else if (showToast) {
+            Toast.makeText(context, "已保存截图凭证，请手动填写金额", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    suspend fun runOcrOnUri(uri: Uri, autoOnlyIfEmpty: Boolean) {
+        if (ocrMode != OfflineOcrService.MODE_OFFLINE_MLKIT) return
+        if (autoOnlyIfEmpty && amountExpr.isNotBlank()) return
+        ocrBusy = true
+        try {
+            val res = OfflineOcrService.recognizeText(context, uri)
+            val text = res.getOrDefault("")
+            if (text.isNotBlank()) {
+                val parsed = BillParserEngine.parse(text, null, viewModel.getParsingRuleSet())
+                applyParsedOutcome(parsed, text, showToast = true)
+            } else if (!autoOnlyIfEmpty) {
+                Toast.makeText(context, "未在图片中识别到有效文字", Toast.LENGTH_SHORT).show()
+            }
+        } finally {
+            ocrBusy = false
+        }
+    }
 
     // Initialize state for editing or candidate confirmation or defaults
     LaunchedEffect(editingTxId, candidateId, activeAccounts.size, categories.size) {
@@ -219,6 +273,24 @@ fun AddEditTransactionScreen(
             }
             selectedCategoryId = defCat.ifBlank { null }
             selectedParentId = selectedCategoryId
+
+            val draft = viewModel.consumePendingImageDraft()
+            if (draft != null) {
+                val now = DateTimeUtil.nowUtcIso()
+                attachments = listOf(
+                    AttachmentEntity(
+                        id = UuidV7.generate(),
+                        transactionId = "",
+                        localPath = draft.localPath,
+                        mime = draft.mime,
+                        size = draft.sizeBytes,
+                        createdAt = now,
+                        updatedAt = now,
+                    ),
+                )
+                showMoreFields = true
+                applyParsedOutcome(draft.parsedOutcome, draft.ocrText, showToast = true)
+            }
             initialized = true
         }
     }
@@ -245,6 +317,7 @@ fun AddEditTransactionScreen(
                         createdAt = now,
                         updatedAt = now,
                     )
+                    runOcrOnUri(uri, autoOnlyIfEmpty = true)
                 }
             }
         }
@@ -259,8 +332,6 @@ fun AddEditTransactionScreen(
                 val compressed = withContext(Dispatchers.IO) {
                     ImageStorageHelper.compressAndSaveUri(context, Uri.fromFile(file))
                 }
-                runCatching { file.delete() }
-                pendingCameraFile = null
                 if (compressed != null) {
                     val now = DateTimeUtil.nowUtcIso()
                     attachments = attachments + AttachmentEntity(
@@ -272,7 +343,10 @@ fun AddEditTransactionScreen(
                         createdAt = now,
                         updatedAt = now,
                     )
+                    runOcrOnUri(Uri.fromFile(file), autoOnlyIfEmpty = true)
                 }
+                runCatching { file.delete() }
+                pendingCameraFile = null
             }
         }
     }
@@ -512,7 +586,7 @@ fun AddEditTransactionScreen(
                 val options = listOf(
                     TxType.EXPENSE to "支出",
                     TxType.INCOME to "收入",
-                    TxType.TRANSFER to "转账",
+                    TxType.TRANSFER to "互转",
                 )
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     options.forEachIndexed { idx, (typeVal, label) ->
@@ -601,7 +675,7 @@ fun AddEditTransactionScreen(
             item {
                 if (txType == TxType.TRANSFER) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("转出账户", style = MaterialTheme.typography.labelLarge)
+                        Text("转出账户（仅限本人账户互转，不计收支）", style = MaterialTheme.typography.labelLarge)
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -617,7 +691,7 @@ fun AddEditTransactionScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.SwapHoriz, contentDescription = null, tint = ledgerColors.transfer)
                             Spacer(Modifier.width(6.dp))
-                            Text("转入账户（信用卡还款可选信用卡）", style = MaterialTheme.typography.labelLarge)
+                            Text("转入账户（还信用卡/提现/卡转卡）", style = MaterialTheme.typography.labelLarge)
                         }
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -931,35 +1005,51 @@ fun AddEditTransactionScreen(
                         }
 
                         if (attachments.isNotEmpty()) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                attachments.forEach { att ->
-                                    Box(modifier = Modifier.size(72.dp)) {
-                                        AsyncImage(
-                                            model = File(att.localPath),
-                                            contentDescription = "附件图片",
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .clip(RoundedCornerShape(12.dp)),
-                                            contentScale = ContentScale.Crop,
-                                        )
-                                        IconButton(
-                                            onClick = { attachments = attachments.filterNot { it.id == att.id } },
-                                            modifier = Modifier.align(Alignment.TopEnd),
-                                        ) {
-                                            Box(
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    attachments.forEach { att ->
+                                        Box(modifier = Modifier.size(72.dp)) {
+                                            AsyncImage(
+                                                model = File(att.localPath),
+                                                contentDescription = "附件图片",
                                                 modifier = Modifier
-                                                    .size(22.dp)
-                                                    .clip(CircleShape)
-                                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)),
-                                                contentAlignment = Alignment.Center,
+                                                    .fillMaxSize()
+                                                    .clip(RoundedCornerShape(12.dp)),
+                                                contentScale = ContentScale.Crop,
+                                            )
+                                            IconButton(
+                                                onClick = { attachments = attachments.filterNot { it.id == att.id } },
+                                                modifier = Modifier.align(Alignment.TopEnd),
                                             ) {
-                                                Icon(
-                                                    Icons.Rounded.Close,
-                                                    contentDescription = "删除图片",
-                                                    modifier = Modifier.size(14.dp),
-                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(22.dp)
+                                                        .clip(CircleShape)
+                                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.Close,
+                                                        contentDescription = "删除图片",
+                                                        modifier = Modifier.size(14.dp),
+                                                    )
+                                                }
                                             }
                                         }
+                                    }
+                                }
+                                if (ocrMode == OfflineOcrService.MODE_OFFLINE_MLKIT) {
+                                    OutlinedButton(
+                                        enabled = !ocrBusy,
+                                        onClick = {
+                                            val firstAtt = attachments.firstOrNull() ?: return@OutlinedButton
+                                            val f = File(firstAtt.localPath)
+                                            if (f.exists()) {
+                                                scope.launch { runOcrOnUri(Uri.fromFile(f), autoOnlyIfEmpty = false) }
+                                            }
+                                        },
+                                    ) {
+                                        Text(if (ocrBusy) "离线识别中..." else "离线识别图中金额与商户")
                                     }
                                 }
                             }
